@@ -6,29 +6,31 @@ import { PwaInstallPrompt } from "@/components/pwa-install-prompt";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "ANLI MANAGEMENT SYSTEM",
+  title: "SOURDOUGH MANAGEMENT SYSTEM",
   description:
     "An Obligated system tailored to hundle the company's daily operations",
   manifest: "/manifest.webmanifest",
   icons: {
-    icon: [
-      {
-        url: "/logo%20-%20192x192.jpeg",
-        type: "image/jpeg",
-        sizes: "192x192",
-      },
-      {
-        url: "/logo%20512x512.jpeg",
-        type: "image/jpeg",
-        sizes: "512x512",
-      },
-    ],
+    url: "/logo.jpeg",
+    type: "image/jpeg",
+    // icon: [
+    //   {
+    //     url: "/logo%20-%20192x192.jpeg",
+    //     type: "image/jpeg",
+    //     sizes: "192x192",
+    //   },
+    //   {
+    //     url: "/logo%20512x512.jpeg",
+    //     type: "image/jpeg",
+    //     sizes: "512x512",
+    //   },
+    // ],
     apple: "/logo%20-%20192x192.jpeg",
   },
   other: {
     "apple-mobile-web-app-capable": "yes",
     "apple-mobile-web-app-status-bar-style": "default",
-    "apple-mobile-web-app-title": "ANLI",
+    "apple-mobile-web-app-title": "SOURDOUGH",
     "mobile-web-app-capable": "yes",
     "msapplication-TileColor": "#6D28D9",
     "msapplication-TileImage": "/logo%20512x512.jpeg",

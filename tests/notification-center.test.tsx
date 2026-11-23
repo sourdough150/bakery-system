@@ -8,6 +8,7 @@ const notificationApi = vi.hoisted(() => ({
   listNotifications: vi.fn(),
   markNotificationRead: vi.fn(),
   markAllNotificationsRead: vi.fn(),
+  connectOptions: null as null | { withCredentials: boolean; transports: string[] },
   handlers: new Map<string, (payload: unknown) => void>(),
   disconnect: vi.fn(),
 }))
@@ -20,10 +21,13 @@ vi.mock('@/lib/user-api', () => ({
 }))
 
 vi.mock('socket.io-client', () => ({
-  io: () => ({
-    on: (event: string, handler: (payload: unknown) => void) => notificationApi.handlers.set(event, handler),
-    disconnect: notificationApi.disconnect,
-  }),
+  io: (_url: string, options: { withCredentials: boolean; transports: string[] }) => {
+    notificationApi.connectOptions = options
+    return {
+      on: (event: string, handler: (payload: unknown) => void) => notificationApi.handlers.set(event, handler),
+      disconnect: notificationApi.disconnect,
+    }
+  },
 }))
 
 const user: UserAccount = {
@@ -65,6 +69,7 @@ function renderCenter(onNavigate = vi.fn()) {
 describe('notification center', () => {
   beforeEach(() => {
     notificationApi.handlers.clear()
+    notificationApi.connectOptions = null
     notificationApi.disconnect.mockReset()
     notificationApi.listNotifications.mockResolvedValue({
       notifications: [notification],
@@ -82,6 +87,10 @@ describe('notification center', () => {
 
   it('opens the right-side feed, shows unread count, and closes on outside click', async () => {
     renderCenter()
+    expect(notificationApi.connectOptions).toEqual({
+      withCredentials: true,
+      transports: ['polling'],
+    })
     const trigger = await screen.findByRole('button', { name: /Notifications/ })
     await waitFor(() => expect(trigger.getAttribute('aria-label')).toBe('Notifications, 1 unread'))
     fireEvent.click(trigger)

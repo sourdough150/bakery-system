@@ -1,6 +1,7 @@
 import {
   createId,
   employeeDisplayName,
+  normalizeCompanyProfile,
   type AdvanceRepaymentMethod,
   type AdvanceRepaymentFrequency,
   type AssetEvent,
@@ -625,15 +626,24 @@ export function getPublicCompanyBrand() {
   return request<PublicCompanyBrand>("/profile-settings/public-brand");
 }
 
-export function getCompanyProfile() {
-  return request<{ profile: CompanyProfile }>("/profile-settings");
+export async function getCompanyProfile() {
+  const { profile } = await request<{ profile: CompanyProfile }>(
+    "/profile-settings",
+  );
+  return { profile: normalizeCompanyProfile(profile) };
 }
 
-export function updateCompanyProfile(profile: Omit<CompanyProfile, "logo">) {
-  return request<{ profile: CompanyProfile }>("/profile-settings", {
-    method: "PUT",
-    body: JSON.stringify(profile),
-  });
+export async function updateCompanyProfile(
+  profile: Omit<CompanyProfile, "logo">,
+) {
+  const result = await request<{ profile: CompanyProfile }>(
+    "/profile-settings",
+    {
+      method: "PUT",
+      body: JSON.stringify(profile),
+    },
+  );
+  return { profile: normalizeCompanyProfile(result.profile) };
 }
 
 export async function uploadCompanyLogo(file: File) {

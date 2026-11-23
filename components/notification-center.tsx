@@ -175,7 +175,10 @@ export default function NotificationCenter({ currentUser, onNavigate }: Props) {
   })
 
   useEffect(() => {
-    const socket = io(NOTIFICATION_SOCKET_URL, { withCredentials: true })
+    const socket = io(NOTIFICATION_SOCKET_URL, {
+      withCredentials: true,
+      transports: ['polling'],
+    })
     socket.on('connect', () => setLive(true))
     socket.on('disconnect', () => setLive(false))
     socket.on('connect_error', () => setLive(false))

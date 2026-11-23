@@ -803,7 +803,7 @@ export const emptyCompanyProfile: CompanyProfile = {
   },
 };
 
-const normalizeCompanyProfile = (value: unknown): CompanyProfile => {
+export const normalizeCompanyProfile = (value: unknown): CompanyProfile => {
   const profile =
     value && typeof value === "object"
       ? (value as Record<string, unknown>)
