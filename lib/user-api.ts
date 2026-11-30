@@ -798,22 +798,6 @@ export type InventoryResponsibleUser = {
   roles: string[];
 };
 
-export type ProductionMaterialUsageRecord = {
-  id: string;
-  reference: string;
-  productName: string;
-  productionDate: string;
-  tanksProduced: number;
-  tankVolumeLitres: 1000;
-  location: string;
-  recipeId: string;
-  recipeVersion: number;
-  lines: Array<ProductionIngredient & { totalQuantity: number; lotAllocations?: RawMaterialLotAllocation[] }>;
-  actor: string;
-  updatedBy?: string;
-  createdAt: string;
-};
-
 export type BakeryProductVariant = {
   id: string;
   familyId: string;
@@ -1820,56 +1804,9 @@ export async function listProductionMaterialMovements(
   );
 }
 
-export async function listProductionMaterialReceipts() {
-  return request<{ movements: RawMovementRecord[] }>(
-    "/production/materials/receipts?limit=200",
-  );
-}
-
 export async function listRawMaterialAlerts() {
   return request<{ alerts: RawMaterialAlert[] }>(
     "/production/materials/low-stock?limit=200",
-  );
-}
-
-export async function listProductionMaterialUsages() {
-  return request<{ usages: ProductionMaterialUsageRecord[] }>(
-    "/production/materials/production-usages?limit=200",
-  );
-}
-
-export async function postProductionMaterialUsage(
-  input: {
-    tanksProduced: number;
-    location: string;
-    idempotencyKey: string;
-  } & { batchId: string; variantId: string; productionDate: string },
-) {
-  return request<{ usage: ProductionMaterialUsageRecord; replayed?: boolean }>(
-    "/production/materials/production-usages",
-    {
-      method: "POST",
-      body: JSON.stringify(input),
-    },
-  );
-}
-
-export async function updateProductionMaterialUsage(
-  id: string,
-  input: {
-    batchId: string;
-    variantId: string;
-    productionDate: string;
-    tanksProduced: number;
-    location: string;
-  },
-) {
-  return request<{ usage: ProductionMaterialUsageRecord }>(
-    `/production/materials/production-usages/${encodeURIComponent(id)}`,
-    {
-      method: "PATCH",
-      body: JSON.stringify(input),
-    },
   );
 }
 

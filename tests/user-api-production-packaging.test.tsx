@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { createProductionMaterial, deleteProductionMaterial, postProductionMaterialUsage, receiveProductionMaterial, updateProductionMaterial, updateProductionMaterialUsage } from '@/lib/user-api'
+import { createProductionMaterial, deleteProductionMaterial, receiveProductionMaterial, updateProductionMaterial } from '@/lib/user-api'
 
 function jsonResponse(payload: unknown, status = 200): Response {
   return {
@@ -123,56 +123,4 @@ describe('raw-material packaging API', () => {
     expect(init.method).toBe('DELETE')
   })
 
-  it('posts product-based production use with its production date', async () => {
-    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({
-      usage: {
-        id: 'usage-1',
-        productId: 'product-1',
-        productionDate: '2026-10-28',
-        tanksProduced: 2,
-      },
-    }))
-    vi.stubGlobal('fetch', fetchMock)
-
-    await postProductionMaterialUsage({
-      productId: 'product-1',
-      productionDate: '2026-10-28',
-      tanksProduced: 2,
-      location: 'Main Warehouse',
-      idempotencyKey: 'usage-key',
-    })
-
-    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit]
-    expect(url).toContain('/production/materials/production-usages')
-    expect(init.method).toBe('POST')
-    expect(JSON.parse(String(init.body))).toEqual({
-      productId: 'product-1',
-      productionDate: '2026-10-28',
-      tanksProduced: 2,
-      location: 'Main Warehouse',
-      idempotencyKey: 'usage-key',
-    })
-  })
-
-  it('updates production use through the dedicated reconciliation endpoint', async () => {
-    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ usage: { id: 'usage-1' } }))
-    vi.stubGlobal('fetch', fetchMock)
-
-    await updateProductionMaterialUsage('usage-1', {
-      productId: 'product-1',
-      productionDate: '2026-10-28',
-      tanksProduced: 3,
-      location: 'Main Warehouse',
-    })
-
-    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit]
-    expect(url).toContain('/production/materials/production-usages/usage-1')
-    expect(init.method).toBe('PATCH')
-    expect(JSON.parse(String(init.body))).toEqual({
-      productId: 'product-1',
-      productionDate: '2026-10-28',
-      tanksProduced: 3,
-      location: 'Main Warehouse',
-    })
-  })
 })

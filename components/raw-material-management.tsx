@@ -13,8 +13,6 @@ import {
   listInventoryResponsibleUsers,
   listProductionMaterialMovements,
   listProductionMaterialLots,
-  listProductionMaterialReceipts,
-  listProductionMaterialUsages,
   listRawMaterialCounts,
   listProductionMaterials,
   listRawMaterialAlerts,
@@ -22,7 +20,6 @@ import {
   transferRawMaterialStock,
   updateProductionMaterial,
   type ProductionMaterial,
-  type ProductionMaterialUsageRecord,
   type RawMaterialAlert,
   type RawMaterialLocationBalance,
   type RawMaterialMovementType,
@@ -33,7 +30,7 @@ import {
   submitRawMaterialCount,
 } from '@/lib/user-api'
 
-type View = 'Inventory' | 'Lots' | 'Stock-in history' | 'Bakery production use' | 'Daily production use' | 'Packaging' | 'All movements' | 'Low stock'
+type View = 'Inventory' | 'Lots' | 'Stock-in history' | 'Bakery production use' | 'Packaging' | 'All movements' | 'Low stock'
 type Dialog = 'material' | 'editMaterial' | 'deleteMaterial' | 'receipt' | 'adjustment' | 'transfer' | 'location' | null
 const today = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Kampala', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())
 const inputClass = 'mt-1.5 w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm outline-none focus:border-primary focus:ring-2 focus:ring-ring/30 disabled:bg-slate-50 disabled:text-slate-400'
@@ -139,7 +136,6 @@ export default function RawMaterialManagement({
   const [usagePeriod, setUsagePeriod] = useState<UsagePeriod>('all')
   const [usageFrom, setUsageFrom] = useState('')
   const [usageTo, setUsageTo] = useState('')
-  const [usageProductFilter, setUsageProductFilter] = useState('')
   const [bakeryFamilyFilter, setBakeryFamilyFilter] = useState('')
   const [expandedUsageId, setExpandedUsageId] = useState('')
   const [message, setMessage] = useState('')
@@ -151,11 +147,9 @@ export default function RawMaterialManagement({
   const workspace = useQuery({
     queryKey,
     queryFn: async () => {
-      const [materials, movements, receipts, usages, alerts, users, lots, batches] = await Promise.all([
+      const [materials, movements, alerts, users, lots, batches] = await Promise.all([
         listProductionMaterials(),
         listProductionMaterialMovements(),
-        listProductionMaterialReceipts(),
-        listProductionMaterialUsages(),
         listRawMaterialAlerts(),
         listInventoryResponsibleUsers(),
         listProductionMaterialLots({ limit: 200 }),
@@ -164,8 +158,6 @@ export default function RawMaterialManagement({
       return {
         materials: materials.materials,
         movements: movements.movements,
-        receipts: receipts.movements,
-        usages: usages.usages,
         alerts: alerts.alerts,
         users: users.users,
         lots: lots.lots,
@@ -181,23 +173,12 @@ export default function RawMaterialManagement({
   const data = workspace.data
   const materials = data?.materials ?? []
   const movements = data?.movements ?? []
-  const receiptMovements = data?.receipts ?? []
-  const usages = data?.usages ?? []
+  const receiptMovements = movements.filter((movement) => movement.type === 'Receipt')
   const alerts = data?.alerts ?? []
   const users = data?.users ?? []
   const lots = data?.lots ?? []
   const batches = data?.batches ?? []
   const locations = [...new Set(materials.flatMap((material) => material.locations.map((balance) => balance.location)))].sort()
-  const visibleUsages = useMemo(() => {
-    const period = usagePeriodRange(usagePeriod)
-    const from = usageFrom || period.from
-    const to = usageTo || period.to
-    return usages.filter((usage) =>
-      (!usageProductFilter || usage.productId === usageProductFilter)
-      && (!from || usage.productionDate >= from)
-      && (!to || usage.productionDate <= to),
-    ).sort((left, right) => right.productionDate.localeCompare(left.productionDate) || right.createdAt.localeCompare(left.createdAt))
-  }, [usages, usagePeriod, usageFrom, usageTo, usageProductFilter])
   const visibleBakeryBatches = useMemo(() => {
     const period = usagePeriodRange(usagePeriod)
     const from = usageFrom || period.from
@@ -378,67 +359,6 @@ export default function RawMaterialManagement({
     }
   }
 
-  const downloadUsagePdf = async (usage: ProductionMaterialUsageRecord) => {
-    try {
-      const { jsPDF } = await import('jspdf')
-      const pdf = new jsPDF({ unit: 'mm', format: 'a4' })
-      const pageWidth = pdf.internal.pageSize.getWidth()
-      const pageHeight = pdf.internal.pageSize.getHeight()
-      const left = 14
-      const right = pageWidth - 14
-      let y = 18
-      pdf.setFont('helvetica', 'bold')
-      pdf.setFontSize(18)
-      pdf.text('Daily production material use', left, y)
-      y += 11
-      pdf.setFont('helvetica', 'normal')
-      pdf.setFontSize(10)
-      for (const detail of [
-        `Reference: ${usage.reference}`,
-        `Production date: ${formatDate(usage.productionDate)}`,
-        `Product: ${usage.productName}`,
-        `Tanks made: ${usage.tanksProduced} × 1,000 litres`,
-        `Store: ${usage.location}`,
-        `Recipe version: v${usage.recipeVersion}`,
-      ]) {
-        pdf.text(pdf.splitTextToSize(detail, right - left), left, y)
-        y += 6
-      }
-      y += 3
-      pdf.setDrawColor(226, 232, 240)
-      pdf.line(left, y, right, y)
-      y += 8
-      pdf.setFont('helvetica', 'bold')
-      pdf.text('Raw material', left, y)
-      pdf.text('Quantity used', right, y, { align: 'right' })
-      y += 3
-      pdf.line(left, y, right, y)
-      y += 7
-      pdf.setFont('helvetica', 'normal')
-      for (const line of usage.lines) {
-        const materialLines = pdf.splitTextToSize(line.materialName, 112) as string[]
-        const quantity = `${line.totalQuantity.toLocaleString()} ${line.unit}`
-        const rowHeight = Math.max(6, materialLines.length * 5) + 2
-        if (y + rowHeight > pageHeight - 16) {
-          pdf.addPage()
-          y = 18
-          pdf.setFont('helvetica', 'bold')
-          pdf.text(`Production use ${usage.reference} (continued)`, left, y)
-          y += 9
-          pdf.setFont('helvetica', 'normal')
-        }
-        pdf.text(materialLines, left, y)
-        pdf.text(quantity, right, y, { align: 'right' })
-        y += rowHeight
-      }
-      const filename = `${usage.reference}-${usage.productionDate}`.replace(/[^a-zA-Z0-9_-]/g, '-')
-      pdf.save(`${filename}.pdf`)
-      showSuccess(`PDF downloaded for ${usage.reference}.`)
-    } catch (error) {
-      showError(`PDF could not be created: ${messageFor(error)}`)
-    }
-  }
-
   const exportCurrent = () => {
     if (view === 'Inventory') {
       exportCsv('raw-material-inventory.csv', visibleMaterials.flatMap((material) => material.locations.map((balance) => ({
@@ -473,12 +393,6 @@ export default function RawMaterialManagement({
           lots: line.lotAllocations.map((lot) => `${lot.internalLotCode}: ${lot.quantity} ${line.unit}`).join('; '),
         }))
       }))
-    } else if (view === 'Daily production use') {
-      exportCsv('daily-raw-material-use.csv', visibleUsages.map((usage) => ({
-        date: usage.productionDate, reference: usage.reference, product: usage.productName,
-        tanksProduced: usage.tanksProduced, tankLitres: usage.tankVolumeLitres, location: usage.location,
-        ingredients: usage.lines.map((line) => `${line.materialName}: ${line.totalQuantity} ${line.unit}`).join('; '),
-      })))
     } else if (view === 'Low stock') {
       exportCsv('raw-material-low-stock.csv', alerts.map((alert) => {
         const material = materials.find((item) => item.id === (typeof alert.materialId === 'string' ? alert.materialId : alert.materialId.id))
@@ -531,17 +445,17 @@ export default function RawMaterialManagement({
 
     <section className="overflow-hidden rounded-xl border border-slate-200 bg-white">
       <div role="tablist" aria-label="Raw material views" className="flex gap-1 overflow-x-auto border-b border-slate-200 px-4 pt-2">
-        {(['Inventory', 'Lots', 'Stock-in history', 'Bakery production use', 'Daily production use', 'Packaging', 'All movements', 'Low stock'] as View[]).map((item) => <button key={item} type="button" role="tab" aria-selected={view === item} onClick={() => setView(item)} className={`shrink-0 border-b-2 px-3 py-3 text-xs font-semibold ${view === item ? 'border-primary text-primary' : 'border-transparent text-slate-500 hover:text-slate-800'}`}>{item === 'Daily production use' ? 'Legacy usage history' : item}<span className="ml-2 rounded-full bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-500">{item === 'Inventory' ? materials.length : item === 'Lots' ? lots.length : item === 'Stock-in history' ? receiptGroups.length : item === 'Bakery production use' ? batches.filter((batch) => batch.status === 'completed').length : item === 'Daily production use' ? usages.length : item === 'Packaging' ? physicalCounts.data?.counts.length ?? 0 : item === 'All movements' ? movements.length : alerts.length}</span></button>)}
+        {(['Inventory', 'Lots', 'Stock-in history', 'Bakery production use', 'Packaging', 'All movements', 'Low stock'] as View[]).map((item) => <button key={item} type="button" role="tab" aria-selected={view === item} onClick={() => setView(item)} className={`shrink-0 border-b-2 px-3 py-3 text-xs font-semibold ${view === item ? 'border-primary text-primary' : 'border-transparent text-slate-500 hover:text-slate-800'}`}>{item}<span className="ml-2 rounded-full bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-500">{item === 'Inventory' ? materials.length : item === 'Lots' ? lots.length : item === 'Stock-in history' ? receiptGroups.length : item === 'Bakery production use' ? batches.filter((batch) => batch.status === 'completed').length : item === 'Packaging' ? physicalCounts.data?.counts.length ?? 0 : item === 'All movements' ? movements.length : alerts.length}</span></button>)}
       </div>
       <div className="flex flex-col gap-3 border-b border-slate-100 p-4 xl:flex-row xl:items-center xl:justify-between">
-        <div><h3 className="text-sm font-bold">{view === 'Daily production use' ? 'Legacy usage history' : view}</h3><p className="mt-1 text-xs text-slate-500">{view === 'Bakery production use' ? `${visibleBakeryBatches.length} completed bakery batches · quantities come from actual ingredient and packaging usage` : view === 'Daily production use' ? `${visibleUsages.length} historical beverage records · read-only; new usage is recorded through production batches` : view === 'Packaging' ? 'Record physical packaging stock and reconcile ledger variances by location.' : view === 'Inventory' ? `${visibleMaterials.length} materials · balances are maintained per location` : view === 'Lots' ? `${visibleLots.length} supplier lots · production use allocates eligible lots by FEFO` : view === 'Stock-in history' ? `${receiptGroups.length} receipts` : view === 'Low stock' ? `${alerts.length} active alerts · in-app notifications are queued` : `${visibleMovements.length} movements`}</p></div>
-        {view !== 'Daily production use' && view !== 'Bakery production use' && view !== 'Packaging' && <div className="flex flex-wrap gap-2">
+        <div><h3 className="text-sm font-bold">{view}</h3><p className="mt-1 text-xs text-slate-500">{view === 'Bakery production use' ? `${visibleBakeryBatches.length} completed bakery batches · quantities come from actual ingredient and packaging usage` : view === 'Packaging' ? 'Record physical packaging stock and reconcile ledger variances by location.' : view === 'Inventory' ? `${visibleMaterials.length} materials · balances are maintained per location` : view === 'Lots' ? `${visibleLots.length} supplier lots · production use allocates eligible lots by FEFO` : view === 'Stock-in history' ? `${receiptGroups.length} receipts` : view === 'Low stock' ? `${alerts.length} active alerts · in-app notifications are queued` : `${visibleMovements.length} movements`}</p></div>
+        {view !== 'Bakery production use' && view !== 'Packaging' && <div className="flex flex-wrap gap-2">
           <label className="flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2"><Icons.Search className="size-4 text-slate-400" /><input aria-label={`Search ${view}`} value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search material or reference" className="w-44 bg-transparent text-xs outline-none" /></label>
           {view === 'Inventory' || view === 'Lots' ? <select aria-label={`${view} location`} value={locationFilter} onChange={(event) => setLocationFilter(event.target.value)} className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs"><option>All locations</option>{locations.map((location) => <option key={location}>{location}</option>)}</select> : view !== 'Low stock' && <><select aria-label="Filter movement type" value={movementFilter} onChange={(event) => setMovementFilter(event.target.value)} className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs"><option>All movement types</option>{(['Opening balance', 'Receipt', 'Stock in', 'Stock out', 'Production use', 'Production use correction', 'Transfer', 'Adjustment increase', 'Adjustment decrease'] as RawMaterialMovementType[]).map((type) => <option key={type}>{type}</option>)}</select><input aria-label="From date" type="date" value={dateFrom} onChange={(event) => setDateFrom(event.target.value)} className="rounded-lg border border-slate-200 px-2 py-2 text-xs" /><input aria-label="To date" type="date" value={dateTo} onChange={(event) => setDateTo(event.target.value)} className="rounded-lg border border-slate-200 px-2 py-2 text-xs" /></>}
         </div>}
       </div>
 
-      {view !== 'Daily production use' && view !== 'Bakery production use' && view !== 'Packaging' && <div className="flex justify-end gap-2 border-b border-slate-100 px-4 py-3">
+      {view !== 'Bakery production use' && view !== 'Packaging' && <div className="flex justify-end gap-2 border-b border-slate-100 px-4 py-3">
         {canEdit && view === 'Inventory' && <button type="button" onClick={() => { setDialog('material'); clearMessage() }} className="inline-flex items-center gap-2 rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold"><Icons.PackagePlus className="size-4" /> Add material</button>}
         {canEdit && view === 'Stock-in history' && <button type="button" onClick={() => { setDialog('receipt'); clearMessage() }} className="inline-flex items-center gap-2 rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold"><Icons.ArrowDownToLine className="size-4" /> Record stock-in</button>}
         {canEdit && view === 'All movements' && <>
@@ -574,24 +488,10 @@ export default function RawMaterialManagement({
         canEdit={canEdit}
         onSaved={() => { void physicalCounts.refetch(); void workspace.refetch() }}
       />}
-      {view === 'Daily production use' && <ProductionUseView
-        usages={visibleUsages}
-        period={usagePeriod}
-        onPeriod={(period) => { setUsagePeriod(period); setUsageFrom(''); setUsageTo('') }}
-        from={usageFrom}
-        onFrom={(value) => { setUsageFrom(value); setUsagePeriod('all') }}
-        to={usageTo}
-        onTo={(value) => { setUsageTo(value); setUsagePeriod('all') }}
-        productFilter={usageProductFilter}
-        onProductFilter={setUsageProductFilter}
-        expandedId={expandedUsageId}
-        onToggleUsage={(id) => setExpandedUsageId((current) => current === id ? '' : id)}
-        onDownloadUsage={downloadUsagePdf}
-      />}
       {view === 'Bakery production use' && <BakeryProductionUseView
         batches={visibleBakeryBatches}
         period={usagePeriod}
-        onPeriod={(period) => { setUsagePeriod(period); setUsageFrom(''); setUsageTo(''); setUsageProductFilter('') }}
+        onPeriod={(period) => { setUsagePeriod(period); setUsageFrom(''); setUsageTo('') }}
         from={usageFrom}
         onFrom={(value) => { setUsageFrom(value); setUsagePeriod('all') }}
         to={usageTo}
@@ -606,7 +506,7 @@ export default function RawMaterialManagement({
         role={messageTone === 'error' && !isPending ? 'alert' : 'status'}
         className={`border-t px-4 py-3 text-xs ${isPending ? 'border-amber-200 bg-amber-50 text-amber-800' : messageTone === 'error' ? 'border-rose-200 bg-rose-50 text-rose-800' : messageTone === 'success' ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : 'border-slate-200 bg-slate-50 text-slate-700'}`}
       >{isPending ? 'Saving inventory change…' : message}</p>}
-      <footer className="border-t border-slate-100 px-4 py-3 text-[10px] text-slate-400">Historical beverage usage remains available for audit. New ingredient and packaging deductions are recorded as part of bakery production batches.</footer>
+      <footer className="border-t border-slate-100 px-4 py-3 text-[10px] text-slate-400">Ingredient and packaging deductions are recorded as part of bakery production batches.</footer>
     </section>
 
     {dialog && canEdit && <InventoryDialog
@@ -972,103 +872,7 @@ function BakeryProductionUseView({ batches, period, onPeriod, from, onFrom, to, 
             </div>}
           </article>
         })}
-      </div> : <EmptyState title="No completed bakery batches found" detail="Completed batch ingredient and packaging use will appear here. Legacy beverage use is available in its separate history tab." />}
-    </section>
-  </div>
-}
-
-function ProductionUseView({ usages, period, onPeriod, from, onFrom, to, onTo, productFilter, onProductFilter, expandedId, onToggleUsage, onDownloadUsage }: {
-  usages: ProductionMaterialUsageRecord[]
-  period: UsagePeriod
-  onPeriod: (value: UsagePeriod) => void
-  from: string
-  onFrom: (value: string) => void
-  to: string
-  onTo: (value: string) => void
-  productFilter: string
-  onProductFilter: (value: string) => void
-  expandedId: string
-  onToggleUsage: (id: string) => void
-  onDownloadUsage: (usage: ProductionMaterialUsageRecord) => void
-}) {
-  const invalidDateRange = Boolean(from && to && from > to)
-  return <div className="space-y-5 p-4">
-    <p role="note" className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-xs leading-relaxed text-amber-900">The beverage-specific raw-material posting workflow is retired. Historical usage stays available below for audit; new ingredient and packaging deductions are recorded when bakery production batches are completed.</p>
-    <section aria-labelledby="usage-history-heading" className="space-y-4">
-      <div className="flex flex-col gap-1 sm:flex-row sm:items-end sm:justify-between">
-        <div><h3 id="usage-history-heading" className="text-sm font-bold text-slate-900">Historical production-use records</h3><p className="mt-1 text-xs text-slate-500">Open a record to review the preserved ingredient breakdown and any available lot allocations.</p></div>
-        <span className="text-[11px] font-medium text-slate-500">{usages.length} {usages.length === 1 ? 'record' : 'records'}</span>
-      </div>
-      <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/80 p-3 sm:p-4">
-        <div className="flex flex-wrap gap-2" role="group" aria-label="Filter production usage period">
-          {([
-            ['all', 'All time'],
-            ['today', 'Today'],
-            ['week', 'This week'],
-            ['month', 'This month'],
-          ] as Array<[UsagePeriod, string]>).map(([value, label]) => <button key={value} type="button" aria-pressed={period === value} onClick={() => onPeriod(value)} className={`rounded-full px-3 py-1.5 text-xs font-semibold transition-colors ${period === value ? 'bg-slate-900 text-white shadow-sm' : 'border border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:bg-slate-100'}`}>{label}</button>)}
-        </div>
-        <div className="grid gap-3 md:grid-cols-[minmax(12rem,1fr)_repeat(2,minmax(9rem,0.65fr))]">
-          <label className="block text-[11px] font-semibold text-slate-500">Product
-            <select aria-label="Filter usage by product" value={productFilter} onChange={(event) => onProductFilter(event.target.value)} className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-xs font-medium text-slate-700 outline-none focus:border-primary focus:ring-2 focus:ring-ring/30">
-              <option value="">All products</option>
-              {Array.from(new Map(usages
-                .map((usage) => [usage.productId, usage.productName] as const))
-                .entries()).map(([id, name]) => <option key={id} value={id}>{name} · archived</option>)}
-            </select>
-          </label>
-          <label className="block text-[11px] font-semibold text-slate-500">From date<input aria-label="Filter usage from date" type="date" value={from} onChange={(event) => onFrom(event.target.value)} className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-xs font-medium text-slate-700 outline-none focus:border-primary focus:ring-2 focus:ring-ring/30" /></label>
-          <label className="block text-[11px] font-semibold text-slate-500">To date<input aria-label="Filter usage to date" type="date" value={to} onChange={(event) => onTo(event.target.value)} className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-xs font-medium text-slate-700 outline-none focus:border-primary focus:ring-2 focus:ring-ring/30" /></label>
-        </div>
-        {invalidDateRange && <p role="alert" className="text-xs font-medium text-rose-700">The start date must be on or before the end date.</p>}
-        {(period !== 'all' || from || to || productFilter) && <button type="button" onClick={() => { onFrom(''); onTo(''); onProductFilter(''); onPeriod('all') }} className="text-left text-xs font-semibold text-primary hover:underline">Clear filters</button>}
-      </div>
-      {usages.length ? <div className="space-y-3">
-        {usages.map((usage) => {
-          const expanded = expandedId === usage.id
-          const panelId = `usage-panel-${usage.id}`
-          const runLinked = Boolean(usage.productionRunId)
-          return <article key={usage.id} className={`overflow-hidden rounded-xl border bg-white shadow-sm transition-all ${expanded ? 'border-indigo-200 shadow-md shadow-indigo-950/5' : 'border-slate-200 hover:border-slate-300 hover:shadow-md'}`}>
-            <div className="flex flex-col gap-3 p-3 sm:flex-row sm:items-center sm:justify-between sm:p-4">
-              <h4 className="min-w-0 flex-1">
-                <button type="button" aria-expanded={expanded} aria-controls={panelId} onClick={() => onToggleUsage(usage.id)} className="group flex w-full min-w-0 items-center gap-3 rounded-lg text-left outline-none focus-visible:ring-2 focus-visible:ring-primary/40">
-                  <span className={`grid size-10 shrink-0 place-items-center rounded-xl transition-colors ${expanded ? 'bg-indigo-100 text-indigo-700' : 'bg-slate-100 text-slate-600 group-hover:bg-indigo-50 group-hover:text-indigo-700'}`}><Icons.CalendarDays className="size-4" /></span>
-                  <span className="min-w-0 flex-1">
-                    <span className="block text-[11px] font-medium text-slate-500">{formatDate(usage.productionDate)}</span>
-                    <span className="mt-0.5 block truncate text-sm font-bold text-slate-900">{usage.productName}</span>
-                  </span>
-                  <span className="shrink-0 rounded-lg border border-indigo-100 bg-indigo-50 px-3 py-1.5 text-right text-xs font-bold text-indigo-800"><span className="block text-[9px] font-semibold uppercase tracking-wide text-indigo-500">Tanks</span>{usage.tanksProduced}</span>
-                  <Icons.ChevronDown className={`ml-1 size-4 shrink-0 text-slate-400 transition-transform ${expanded ? 'rotate-180 text-indigo-600' : ''}`} />
-                </button>
-              </h4>
-              <div className="flex shrink-0 items-center gap-2 pl-[52px] sm:pl-0">
-                <span aria-hidden="true" className="hidden flex-1 items-center justify-center gap-1.5 text-[10px] font-medium tracking-wide text-slate-400 sm:inline-flex"><span className="h-px w-5 bg-slate-200" />{expanded ? 'Click to collapse' : 'Click to expand'}<span className="h-px w-5 bg-slate-200" /></span>
-                <button type="button" onClick={() => onDownloadUsage(usage)} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-[11px] font-semibold text-slate-600 transition-colors hover:border-slate-300 hover:bg-slate-50 hover:text-slate-900"><Icons.Printer className="size-3.5" /><span>PDF</span></button>
-              </div>
-            </div>
-            <div id={panelId} hidden={!expanded}>
-              <div className="border-t border-slate-100 bg-gradient-to-b from-slate-50/80 to-white px-4 py-4 sm:px-5">
-                <div className="mb-4 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
-                  <div className="rounded-lg border border-slate-100 bg-white px-3 py-2.5"><span className="block text-[10px] font-semibold uppercase tracking-wide text-slate-400">Reference</span><span className="mt-1 block truncate text-xs font-semibold text-slate-700">{usage.reference}</span></div>
-                  <div className="rounded-lg border border-slate-100 bg-white px-3 py-2.5"><span className="block text-[10px] font-semibold uppercase tracking-wide text-slate-400">Store</span><span className="mt-1 block text-xs font-semibold text-slate-700">{usage.location}</span></div>
-                  <div className="rounded-lg border border-slate-100 bg-white px-3 py-2.5"><span className="block text-[10px] font-semibold uppercase tracking-wide text-slate-400">Recipe snapshot</span><span className="mt-1 block text-xs font-semibold text-slate-700">Version {usage.recipeVersion} · 1,000-litre tank</span></div>
-                  <div className="rounded-lg border border-slate-100 bg-white px-3 py-2.5"><span className="block text-[10px] font-semibold uppercase tracking-wide text-slate-400">Ingredients</span><span className="mt-1 block text-xs font-semibold text-slate-700">{usage.lines.length} material {usage.lines.length === 1 ? 'line' : 'lines'}</span></div>
-                </div>
-                <div className="overflow-hidden rounded-lg border border-slate-200 bg-white">
-                  <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-3 bg-slate-50 px-3 py-2.5 text-[10px] font-bold uppercase tracking-wide text-slate-500"><span>Raw material</span><span className="text-right">Quantity used</span></div>
-                  {usage.lines.map((line, index) => <div key={`${line.materialId}-${index}`} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 border-t border-slate-100 px-3 py-3 text-xs">
-                    <span className="flex min-w-0 items-center gap-2 font-semibold text-slate-700"><span className="grid size-6 shrink-0 place-items-center rounded-md bg-emerald-50 text-emerald-700"><Icons.Package className="size-3" /></span><span className="min-w-0"><span className="block truncate">{line.materialName}</span>{line.lotAllocations?.length ? <span className="mt-1 block truncate text-[10px] font-normal text-slate-500">{line.lotAllocations.map((lot) => `${lot.internalLotCode}: ${lot.quantity.toLocaleString()} ${line.unit}`).join('; ')}</span> : <span className="mt-1 block text-[10px] font-normal text-slate-400">Historical record without lot allocation</span>}</span></span>
-                    <span className="whitespace-nowrap text-right font-bold tabular-nums text-slate-900">{line.totalQuantity.toLocaleString()} <span className="font-medium text-slate-500">{line.unit}</span></span>
-                  </div>)}
-                </div>
-                {runLinked && <p className="mt-3 flex items-start gap-2 rounded-lg border border-amber-100 bg-amber-50 px-3 py-2.5 text-[11px] leading-relaxed text-amber-800"><Icons.Info className="mt-0.5 size-3.5 shrink-0" />This record is linked to a legacy production run and is read-only. Its run and stock ledger are preserved together.</p>}
-              </div>
-            </div>
-          </article>
-        })}
-      </div> : usages.length === 0 && (period !== 'all' || from || to || productFilter)
-        ? <EmptyState title="No records match these filters" detail="Try a different period, date range, or product, or clear the filters." />
-        : <EmptyState title="No production use recorded" detail="Posted product and tank-use records will appear here." />}
+      </div> : <EmptyState title="No completed bakery batches found" detail="Completed batch ingredient and packaging use will appear here." />}
     </section>
   </div>
 }
