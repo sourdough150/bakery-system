@@ -11,21 +11,19 @@ export const metadata: Metadata = {
     "An Obligated system tailored to hundle the company's daily operations",
   manifest: "/manifest.webmanifest",
   icons: {
-    url: "/logo.jpeg",
-    type: "image/jpeg",
-    // icon: [
-    //   {
-    //     url: "/logo%20-%20192x192.jpeg",
-    //     type: "image/jpeg",
-    //     sizes: "192x192",
-    //   },
-    //   {
-    //     url: "/logo%20512x512.jpeg",
-    //     type: "image/jpeg",
-    //     sizes: "512x512",
-    //   },
-    // ],
-    apple: "/logo%20-%20192x192.jpeg",
+    icon: [
+      {
+        url: "/logo%20-%20192x192.png",
+        type: "image/png",
+        sizes: "192x192",
+      },
+      {
+        url: "/logo%20512x512.png",
+        type: "image/png",
+        sizes: "512x512",
+      },
+    ],
+    apple: "/logo%20-%20192x192.png",
   },
   other: {
     "apple-mobile-web-app-capable": "yes",
@@ -33,7 +31,7 @@ export const metadata: Metadata = {
     "apple-mobile-web-app-title": "SOURDOUGH",
     "mobile-web-app-capable": "yes",
     "msapplication-TileColor": "#6D28D9",
-    "msapplication-TileImage": "/logo%20512x512.jpeg",
+    "msapplication-TileImage": "/logo%20-%20192x192.png",
   },
 };
 
