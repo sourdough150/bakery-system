@@ -303,6 +303,41 @@ export type OrderInput = {
   notes?: string;
   idempotencyKey?: string;
 };
+export type StorefrontOrderRequest = {
+  id: string;
+  reference: string;
+  customer: { name: string; email: string; phone: string };
+  items: Array<{
+    variantId: string;
+    sku: string;
+    productName: string;
+    variantName: string;
+    saleUnit: string;
+    quantity: number;
+    unitPrice: number;
+    lineTotal: number;
+  }>;
+  fulfilmentMethod: "Delivery" | "Pickup";
+  destination: string;
+  requestedDate: string;
+  requestedTime: string;
+  subtotal: number;
+  deliveryFee: number;
+  total: number;
+  status: "pending" | "clarification_requested" | "accepted" | "declined";
+  history: Array<{ type: string; at: string; actorId?: string | null; note?: string; orderId?: string | null }>;
+  orderId?: string | null;
+  orderNumber?: string;
+  emailStatus: "pending" | "sending" | "sent" | "failed";
+  emailAttempts: number;
+  emailAttemptStartedAt?: string | null;
+  emailLastError?: string;
+  createdAt: string;
+  updatedAt: string;
+};
+export type StorefrontOrderRequestDecision =
+  | { action: "accept"; requestedDate: string; fulfilmentMethod: "Delivery" | "Pickup"; destination: string; confirmedTotal: number; availabilityConfirmed: true }
+  | { action: "decline" | "clarify"; note: string };
 export type BakeryOrderCatalogItem = {
   id: string;
   familyId: string;
@@ -2139,6 +2174,53 @@ export async function listBakeryPreorderDemand() {
       outstandingQuantity: item.outstandingQuantity || 0,
     })),
   }));
+}
+
+export async function listStorefrontOrderRequests() {
+  const result = await request<{ requests: StorefrontOrderRequest[] }>("/storefront/order-requests");
+  if (!Array.isArray(result.requests) || result.requests.some((item) =>
+    !item ||
+    typeof item.id !== "string" ||
+    typeof item.reference !== "string" ||
+    !item.customer ||
+    typeof item.customer.name !== "string" ||
+    typeof item.customer.email !== "string" ||
+    typeof item.customer.phone !== "string" ||
+    !Array.isArray(item.items) ||
+    !Number.isSafeInteger(item.total) ||
+    !["pending", "clarification_requested", "accepted", "declined"].includes(item.status)
+  )) {
+    throw new Error("The website order request response is invalid.");
+  }
+  return result.requests;
+}
+
+export async function decideStorefrontOrderRequest(
+  id: string,
+  decision: StorefrontOrderRequestDecision,
+) {
+  return request<{
+    request: StorefrontOrderRequest;
+    orderId?: string;
+    orderNumber?: string;
+    replayed: boolean;
+  }>(`/storefront/order-requests/${encodeURIComponent(id)}/${decision.action}`, {
+    method: "POST",
+    body: JSON.stringify(decision.action === "accept" ? {
+      requestedDate: decision.requestedDate,
+      fulfilmentMethod: decision.fulfilmentMethod,
+      destination: decision.destination,
+      confirmedTotal: decision.confirmedTotal,
+      availabilityConfirmed: decision.availabilityConfirmed,
+    } : { note: decision.note }),
+  });
+}
+
+export async function retryStorefrontOrderRequestAcknowledgement(id: string) {
+  return request<{ emailStatus: "sent" | "failed" | "sending" }>(
+    `/storefront/order-requests/${encodeURIComponent(id)}/retry-email`,
+    { method: "POST", body: JSON.stringify({}) },
+  );
 }
 
 export async function getOrderDetails(id: string) {

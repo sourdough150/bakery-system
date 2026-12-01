@@ -2,13 +2,16 @@ import { cleanup, render, screen, waitFor, fireEvent, within } from '@testing-li
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import OrdersManagement from '@/components/orders-management'
 import { cloneSeed, money, type Order } from '@/lib/erp'
-import type { OrderPaymentRecord, UserAccount } from '@/lib/user-api'
+import type { OrderPaymentRecord, StorefrontOrderRequest, UserAccount } from '@/lib/user-api'
 
 const ordersApi = vi.hoisted(() => ({
   listOrders: vi.fn(),
   getOrderDetails: vi.fn(),
   listBakeryOrderCatalog: vi.fn(),
   listBakeryPreorderDemand: vi.fn(),
+  listStorefrontOrderRequests: vi.fn(),
+  decideStorefrontOrderRequest: vi.fn(),
+  retryStorefrontOrderRequestAcknowledgement: vi.fn(),
   confirmOrder: vi.fn(),
   createOrder: vi.fn(),
 }))
@@ -24,6 +27,9 @@ vi.mock('@/lib/user-api', () => ({
   listOrders: ordersApi.listOrders,
   listBakeryOrderCatalog: ordersApi.listBakeryOrderCatalog,
   listBakeryPreorderDemand: ordersApi.listBakeryPreorderDemand,
+  listStorefrontOrderRequests: ordersApi.listStorefrontOrderRequests,
+  decideStorefrontOrderRequest: ordersApi.decideStorefrontOrderRequest,
+  retryStorefrontOrderRequestAcknowledgement: ordersApi.retryStorefrontOrderRequestAcknowledgement,
   recordOrderPayment: vi.fn(),
   restoreOrder: vi.fn(),
   updateOrder: vi.fn(),
@@ -98,6 +104,14 @@ describe('orders-management', () => {
     vi.clearAllMocks()
     ordersApi.listBakeryOrderCatalog.mockResolvedValue([])
     ordersApi.listBakeryPreorderDemand.mockResolvedValue([])
+    ordersApi.listStorefrontOrderRequests.mockResolvedValue([])
+    ordersApi.retryStorefrontOrderRequestAcknowledgement.mockResolvedValue({ emailStatus: 'sent' })
+    ordersApi.decideStorefrontOrderRequest.mockImplementation(async (_id: string, decision: { action: string }) => ({
+      request: { ...websiteRequest, status: decision.action === 'accept' ? 'accepted' : decision.action === 'decline' ? 'declined' : 'clarification_requested', orderId: 'website-order-1', orderNumber: 'ORD-WEB-000001' },
+      orderId: 'website-order-1',
+      orderNumber: 'ORD-WEB-000001',
+      replayed: false,
+    }))
     ordersApi.confirmOrder.mockImplementation(async (id: string, promisedDate?: string) => ({
       ...orderRecords.find((order) => order.id === id)!,
       status: 'Confirmed',
@@ -128,6 +142,25 @@ describe('orders-management', () => {
     createOrderRecord('COMPLETE-1', 'Completed', 100000),
     createOrderRecord('CANCELLED-1', 'Cancelled', 20000),
   ]
+  const websiteRequest: StorefrontOrderRequest = {
+    id: 'website-request-1',
+    reference: 'WEB-2026-AB12',
+    customer: { name: 'Guest Customer', email: 'guest@example.test', phone: '+256 700 123456' },
+    items: [{ variantId: 'variant-1', sku: 'BREAD-01', productName: 'Sourdough loaf', variantName: 'Large', saleUnit: 'loaf', quantity: 2, unitPrice: 25000, lineTotal: 50000 }],
+    fulfilmentMethod: 'Delivery',
+    destination: '12 Bakery Lane, Kampala',
+    requestedDate: new Date(Date.now() + 2 * 86400000).toISOString().slice(0, 10),
+    requestedTime: '9:00 – 11:00',
+    subtotal: 50000,
+    deliveryFee: 8000,
+    total: 58000,
+    status: 'pending',
+    history: [{ type: 'submitted', at: new Date().toISOString() }],
+    emailStatus: 'sent',
+    emailAttempts: 1,
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+  }
 
   it('summarizes KPI cards from the orders loaded through the server API', async () => {
     ordersApi.listOrders.mockResolvedValue(orderRecords)
@@ -146,6 +179,61 @@ describe('orders-management', () => {
     const summaryText = summary.textContent?.replace(/\s/g, '')
     expect(summaryText).toContain(money(100000).replace(/\s/g, ''))
     expect(summaryText).toContain(money(190000).replace(/\s/g, ''))
+  })
+
+  it('reviews a separate website request and requires explicit availability confirmation before conversion', async () => {
+    ordersApi.listOrders.mockResolvedValue(orderRecords)
+    ordersApi.listStorefrontOrderRequests.mockResolvedValue([websiteRequest])
+    renderOrders()
+
+    const requestsTab = await screen.findByRole('button', { name: 'Website requests (1)' })
+    fireEvent.click(requestsTab)
+    expect(await screen.findByText('WEB-2026-AB12')).toBeTruthy()
+    expect(screen.getByText(/Estimated total:/).textContent).toContain(money(58000))
+    fireEvent.click(screen.getByRole('button', { name: 'Review availability and accept' }))
+    const accept = screen.getByRole('button', { name: 'Accept and create order' }) as HTMLButtonElement
+    expect(accept.disabled).toBe(true)
+    fireEvent.click(screen.getByRole('checkbox', { name: /confirmed product availability/i }))
+    fireEvent.click(accept)
+
+    await waitFor(() => expect(ordersApi.decideStorefrontOrderRequest).toHaveBeenCalledWith(
+      'website-request-1',
+      expect.objectContaining({ action: 'accept', fulfilmentMethod: 'Delivery', confirmedTotal: 58000, availabilityConfirmed: true }),
+    ))
+    expect(await screen.findByText(/Accepted and converted to ORD-WEB-000001/)).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Open ORD-WEB-000001' })).toBeTruthy()
+  })
+
+  it.each(['pending', 'failed'] as const)('allows staff to retry a %s acknowledgement', async (emailStatus) => {
+    const request = { ...websiteRequest, emailStatus, emailAttempts: emailStatus === 'failed' ? 1 : 0 }
+    ordersApi.listOrders.mockResolvedValue(orderRecords)
+    ordersApi.listStorefrontOrderRequests.mockResolvedValue([request])
+    renderOrders()
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Website requests (1)' }))
+    expect(await screen.findByText('WEB-2026-AB12')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Retry acknowledgement' })).toBeTruthy()
+    if (emailStatus === 'pending') {
+      expect(screen.getByText(/pending delivery/)).toBeTruthy()
+    } else {
+      expect(screen.getByText(/email failed after 1 attempt/)).toBeTruthy()
+    }
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retry acknowledgement' }))
+    await waitFor(() => expect(ordersApi.retryStorefrontOrderRequestAcknowledgement).toHaveBeenCalledWith('website-request-1'))
+  })
+
+  it('does not expose the website request queue to roles without request-review access', async () => {
+    ordersApi.listOrders.mockResolvedValue(orderRecords)
+    renderOrdersForUser({
+      ...manager,
+      id: 'inventory-user',
+      roles: ['Inventory Manager'],
+    })
+
+    await waitFor(() => expect(screen.getByText('Order history')).toBeTruthy())
+    expect(screen.queryByRole('button', { name: /Website requests/ })).toBeNull()
+    expect(ordersApi.listStorefrontOrderRequests).not.toHaveBeenCalled()
   })
 
   it('shows detailed payment and status history for an order', async () => {
@@ -238,9 +326,10 @@ describe('orders-management', () => {
   })
 
   it('requires staff to review and set a promised date before confirming a preorder', async () => {
+    const promisedDate = new Date(Date.now() + 5 * 86400000).toISOString().slice(0, 10)
     const preorder = createOrderRecord('PREORDER-1', 'Pending', 32000, {
       fulfillmentMode: 'preorder',
-      requestedDate: '2026-11-14',
+      requestedDate: promisedDate,
     })
     ordersApi.listOrders.mockResolvedValue([preorder])
     renderOrders()
@@ -250,12 +339,12 @@ describe('orders-management', () => {
     const dialog = await screen.findByRole('heading', { name: 'Review preorder date' })
     expect(dialog).toBeTruthy()
     const dateInput = screen.getByLabelText('Promised fulfilment date')
-    fireEvent.change(dateInput, { target: { value: '2026-11-20' } })
+    fireEvent.change(dateInput, { target: { value: promisedDate } })
     fireEvent.click(screen.getByRole('button', { name: 'Accept preorder' }))
 
     fireEvent.change(screen.getByLabelText('Capacity review note'), { target: { value: 'Reviewed the production plan and confirmed a feasible slot.' } })
     fireEvent.click(screen.getByRole('button', { name: 'Accept preorder' }))
 
-    await waitFor(() => expect(ordersApi.confirmOrder).toHaveBeenCalledWith('PREORDER-1', '2026-11-20', 'Reviewed the production plan and confirmed a feasible slot.'))
+    await waitFor(() => expect(ordersApi.confirmOrder).toHaveBeenCalledWith('PREORDER-1', promisedDate, 'Reviewed the production plan and confirmed a feasible slot.'))
   })
 })

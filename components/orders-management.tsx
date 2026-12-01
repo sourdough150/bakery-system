@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Archive, ArchiveRestore, Check, ChevronLeft, ChevronRight, CircleX, ClipboardList, Download, Ellipsis, Eye, LoaderCircle, Plus, RefreshCw, Search, X } from 'lucide-react'
 import { createId, exportCsv, formatDate, money, type ErpState, type Order, type OrderStatus, type Sale, type SalePayment } from '@/lib/erp'
-import { archiveOrder, changeOrderStatus, confirmOrder, createOrder, fulfillOrder, getOrderDetails, listBakeryOrderCatalog, listBakeryPreorderDemand, listOrders, recordOrderPayment, restoreOrder, updateOrder, type BakeryOrderCatalogItem, type OrderInput, type OrderPaymentRecord, type UserAccount } from '@/lib/user-api'
+import { archiveOrder, changeOrderStatus, confirmOrder, createOrder, decideStorefrontOrderRequest, fulfillOrder, getOrderDetails, listBakeryOrderCatalog, listBakeryPreorderDemand, listOrders, listStorefrontOrderRequests, recordOrderPayment, restoreOrder, retryStorefrontOrderRequestAcknowledgement, updateOrder, type BakeryOrderCatalogItem, type OrderInput, type OrderPaymentRecord, type StorefrontOrderRequest, type StorefrontOrderRequestDecision, type UserAccount } from '@/lib/user-api'
 import { canCreateOrders } from '@/lib/authorization'
 
 type Props = {
@@ -166,6 +166,90 @@ function OrderEditor({ order, state, currentUser, customersLoaded, customersApiL
   </div>
 }
 
+function WebsiteRequestCard({ request, canDecide, onRefresh, onDecisionComplete, onOpenOrder }: {
+  request: StorefrontOrderRequest
+  canDecide: boolean
+  onRefresh: () => Promise<void>
+  onDecisionComplete: (request: StorefrontOrderRequest) => void
+  onOpenOrder: (id: string) => void
+}) {
+  const [accepting, setAccepting] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [resultMessage, setResultMessage] = useState('')
+  const [reviewedAvailability, setReviewedAvailability] = useState(false)
+  const [requestedDate, setRequestedDate] = useState(request.requestedDate)
+  const [fulfilmentMethod, setFulfilmentMethod] = useState(request.fulfilmentMethod)
+  const [destination, setDestination] = useState(request.destination)
+  const [confirmedTotal, setConfirmedTotal] = useState(String(request.total))
+  const [note, setNote] = useState('')
+  const actionable = request.status === 'pending' || request.status === 'clarification_requested'
+  const staleSending = request.emailStatus === 'sending' && Boolean(request.emailAttemptStartedAt) &&
+    Date.now() - new Date(request.emailAttemptStartedAt || '').getTime() >= 5 * 60 * 1000
+  const retryableEmail = request.emailStatus === 'pending' || request.emailStatus === 'failed' || staleSending
+  const ageMinutes = Math.max(0, Math.floor((Date.now() - new Date(request.createdAt).getTime()) / 60_000))
+  const age = ageMinutes < 60 ? `${ageMinutes}m ago` : ageMinutes < 1440 ? `${Math.floor(ageMinutes / 60)}h ago` : `${Math.floor(ageMinutes / 1440)}d ago`
+  const submitDecision = async (decision: StorefrontOrderRequestDecision) => {
+    setBusy(true)
+    setError('')
+    setResultMessage('')
+    try {
+      const result = await decideStorefrontOrderRequest(request.id, decision)
+      setResultMessage(decision.action === 'accept'
+        ? `Accepted and converted to ${result.orderNumber || 'an operational order'}.`
+        : decision.action === 'decline' ? 'Request declined.' : 'Clarification requested.')
+      onDecisionComplete(result.request)
+    } catch (caught) {
+      setError(message(caught))
+    } finally {
+      setBusy(false)
+    }
+  }
+  const retryEmail = async () => {
+    setBusy(true)
+    setError('')
+    setResultMessage('')
+    try {
+      const result = await retryStorefrontOrderRequestAcknowledgement(request.id)
+      setResultMessage(result.emailStatus === 'sent' ? 'Acknowledgement email sent.' : result.emailStatus === 'sending' ? 'Acknowledgement delivery is already in progress.' : 'Email delivery failed. It remains available for retry.')
+      await onRefresh()
+    } catch (caught) {
+      setError(message(caught))
+    } finally {
+      setBusy(false)
+    }
+  }
+  const field = 'mt-1 block min-h-11 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm sm:min-h-0'
+
+  return <article className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+    <header className="flex flex-wrap items-start justify-between gap-3">
+      <div><h3 className="font-bold text-slate-900">{request.reference}</h3><p className="mt-1 text-xs text-slate-500">Received {age} · {new Date(request.createdAt).toLocaleString()}</p></div>
+      <span className={`rounded-full px-2.5 py-1 text-[10px] font-bold uppercase ${request.status === 'pending' ? 'bg-amber-100 text-amber-900' : request.status === 'clarification_requested' ? 'bg-violet-100 text-violet-900' : request.status === 'accepted' ? 'bg-emerald-100 text-emerald-900' : 'bg-rose-100 text-rose-900'}`}>{request.status.replaceAll('_', ' ')}</span>
+    </header>
+    <div className="mt-4 grid gap-4 text-xs sm:grid-cols-2">
+      <section><h4 className="font-bold text-slate-700">Customer</h4><p className="mt-1 font-semibold text-slate-900">{request.customer.name}</p><a className="mt-1 block text-primary underline" href={`mailto:${request.customer.email}`}>{request.customer.email}</a><a className="mt-1 block text-primary underline" href={`tel:${request.customer.phone}`}>{request.customer.phone}</a></section>
+      <section><h4 className="font-bold text-slate-700">Requested fulfilment</h4><p className="mt-1">{request.fulfilmentMethod} · {request.requestedDate} · {request.requestedTime}</p>{request.destination&&<p className="mt-1 text-slate-500">{request.destination}</p>}</section>
+      <section className="sm:col-span-2"><h4 className="font-bold text-slate-700">Items</h4><ul className="mt-1 space-y-1 text-slate-600">{request.items.map((item) => <li key={item.variantId}>{item.productName} · {item.variantName} — {item.quantity} {item.saleUnit} × {money(item.unitPrice)} = {money(item.lineTotal)}</li>)}</ul></section>
+      <section className="flex flex-wrap gap-x-6 gap-y-1 sm:col-span-2"><span>Subtotal estimate: <b>{money(request.subtotal)}</b></span><span>Delivery fee: <b>{money(request.deliveryFee)}</b></span><span>Estimated total: <b>{money(request.total)}</b></span></section>
+    </div>
+    {request.history.filter((event) => event.note).map((event, index) => <p key={`${event.type}-${index}`} className="mt-3 rounded bg-slate-50 p-2 text-xs text-slate-600"><b>{event.type.replaceAll('_', ' ')}:</b> {event.note}</p>)}
+    {request.orderNumber && <p className="mt-3 text-xs font-semibold text-emerald-800">Converted to order {request.orderNumber}.</p>}
+    {request.emailStatus !== 'sent' && <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900"><span>{request.emailStatus === 'pending' ? 'Acknowledgement is pending delivery; the request is saved.' : request.emailStatus === 'failed' ? `Acknowledgement email failed after ${request.emailAttempts} attempt${request.emailAttempts === 1 ? '' : 's'}; the saved request is unaffected.` : staleSending ? 'Acknowledgement has been sending for over five minutes and can be retried safely.' : 'Acknowledgement email delivery is in progress.'}</span>{canDecide&&retryableEmail&&<button type="button" disabled={busy} onClick={()=>void retryEmail()} className="min-h-11 rounded border border-amber-300 bg-white px-3 font-semibold disabled:opacity-50 sm:min-h-0">Retry acknowledgement</button>}</div>}
+    {resultMessage&&<p role="status" className="mt-3 rounded bg-emerald-50 p-3 text-xs text-emerald-800">{resultMessage}{request.orderId&&request.orderNumber&&<button type="button" onClick={()=>onOpenOrder(request.orderId!)} className="ml-2 font-semibold underline">Open {request.orderNumber}</button>}</p>}
+    {error&&<p role="alert" className="mt-3 rounded bg-rose-50 p-3 text-xs text-rose-800">{error}</p>}
+    {canDecide&&actionable&&<div className="mt-4 border-t pt-4">
+      {!accepting?<button type="button" disabled={busy} onClick={()=>setAccepting(true)} className="min-h-11 rounded-lg bg-primary px-4 py-2 text-xs font-semibold text-primary-foreground sm:min-h-0">Review availability and accept</button>:<form onSubmit={(event)=>{event.preventDefault();if(!reviewedAvailability)return;void submitDecision({action:'accept',requestedDate,fulfilmentMethod,destination,confirmedTotal:Number(confirmedTotal),availabilityConfirmed:true})}} className="space-y-3 rounded-lg bg-emerald-50/60 p-3">
+        <h4 className="text-sm font-bold text-slate-800">Confirm details before conversion</h4>
+        <p className="text-xs text-slate-600">Acceptance creates a normal pending preorder; it does not reserve stock or collect payment.</p>
+        <div className="grid gap-3 sm:grid-cols-2"><label className="text-xs font-semibold">Promised fulfilment date<input required type="date" min={today()} value={requestedDate} onChange={(event)=>setRequestedDate(event.target.value)} className={field}/></label><label className="text-xs font-semibold">Final fulfilment<select value={fulfilmentMethod} onChange={(event)=>setFulfilmentMethod(event.target.value as 'Delivery'|'Pickup')} className={field}><option value="Delivery">Delivery</option><option value="Pickup">Pickup</option></select></label><label className="text-xs font-semibold sm:col-span-2">Final delivery / pickup details<input required={fulfilmentMethod==='Delivery'} maxLength={500} value={destination} onChange={(event)=>setDestination(event.target.value)} className={field}/></label><label className="text-xs font-semibold sm:col-span-2">Confirmed total (UGX)<input required type="number" min="1" step="1" value={confirmedTotal} onChange={(event)=>setConfirmedTotal(event.target.value)} className={field}/><span className="mt-1 block font-normal text-slate-500">Server recalculates current catalog prices and the configured delivery fee.</span></label></div>
+        <label className="flex items-start gap-2 text-xs"><input required type="checkbox" checked={reviewedAvailability} onChange={(event)=>setReviewedAvailability(event.target.checked)} className="mt-0.5"/>I confirmed product availability, final fulfilment details, and the promised date with the bakery team.</label>
+        <div className="flex gap-2">        <button type="submit" disabled={busy||!reviewedAvailability} className="min-h-11 rounded-lg bg-emerald-700 px-4 py-2 text-xs font-semibold text-white disabled:opacity-50 sm:min-h-0">{busy?'Saving…':'Accept and create order'}</button><button type="button" disabled={busy} onClick={()=>setAccepting(false)} className="min-h-11 rounded-lg border px-4 py-2 text-xs font-semibold sm:min-h-0">Cancel</button></div>
+      </form>}
+      {actionable&&<form onSubmit={(event)=>{event.preventDefault();if(!note.trim())return;void submitDecision({action:'clarify',note:note.trim()})}} className="mt-3 space-y-2 border-t pt-3"><label className="block text-xs font-semibold">Staff note for decline or clarification<textarea required maxLength={1000} value={note} onChange={(event)=>setNote(event.target.value)} rows={2} className={field} placeholder="Record the reason or what needs clarification."/></label><div className="flex flex-wrap gap-2"><button type="submit" disabled={busy||!note.trim()} onClick={(event)=>{if(!note.trim())event.preventDefault()}} className="min-h-11 rounded-lg border px-3 py-2 text-xs font-semibold sm:min-h-0">Request clarification</button><button type="button" disabled={busy||!note.trim()} onClick={()=>void submitDecision({action:'decline',note:note.trim()})} className="min-h-11 rounded-lg border border-rose-200 px-3 py-2 text-xs font-semibold text-rose-700 disabled:opacity-50 sm:min-h-0">Decline request</button></div></form>}
+    </div>}
+  </article>
+}
+
 export default function OrdersManagement({ state, currentUser, customersLoaded, customersApiLoaded, customerLoadError, onRetryCustomers, onStateChange }: Props) {
   const [orders, setOrders] = useState<Order[]>([])
   const [loading, setLoading] = useState(true)
@@ -176,6 +260,10 @@ export default function OrdersManagement({ state, currentUser, customersLoaded, 
   const [dateFrom, setDateFrom] = useState('')
   const [dateTo, setDateTo] = useState('')
   const [view, setView] = useState<'open' | 'preorders' | 'completed' | 'cancelled' | 'archived'>('open')
+  const [activeTab, setActiveTab] = useState<'orders' | 'website-requests'>('orders')
+  const [websiteRequests, setWebsiteRequests] = useState<StorefrontOrderRequest[]>([])
+  const [websiteRequestsLoading, setWebsiteRequestsLoading] = useState(false)
+  const [websiteRequestsError, setWebsiteRequestsError] = useState('')
   const [preorderDemands, setPreorderDemands] = useState<Order[]>([])
   const [preorderDemandError, setPreorderDemandError] = useState('')
   const [page, setPage] = useState(1)
@@ -197,7 +285,23 @@ export default function OrdersManagement({ state, currentUser, customersLoaded, 
   const actionMenuRef = useRef<HTMLDivElement>(null)
   const canCreate = canCreateOrders(currentUser.roles)
   const canManage = currentUser.roles.some((role) => ['Sales Manager', 'General Manager', 'Super Admin'].includes(role))
+  const canReviewWebsiteRequests = currentUser.roles.some((role) => ['Sales Manager', 'General Manager', 'Admin', 'Super Admin'].includes(role))
   const pageSize = 10
+
+  const refreshWebsiteRequests = async () => {
+    setWebsiteRequestsLoading(true)
+    setWebsiteRequestsError('')
+    try {
+      setWebsiteRequests(await listStorefrontOrderRequests())
+    } catch (caught) {
+      setWebsiteRequestsError(message(caught))
+    } finally {
+      setWebsiteRequestsLoading(false)
+    }
+  }
+  useEffect(() => {
+    if (canReviewWebsiteRequests) void refreshWebsiteRequests()
+  }, [currentUser.id, canReviewWebsiteRequests])
 
   useEffect(() => {
     if (!openActionMenuFor) return
@@ -356,8 +460,32 @@ export default function OrdersManagement({ state, currentUser, customersLoaded, 
     openBalance: activeOrders.reduce((sum, order) => sum + Math.max(0, order.total - (order.paidAmount ?? 0)), 0),
   }
 
-  if (loading) return <section role="status" className="rounded-xl border bg-white p-8 text-sm text-slate-500"><LoaderCircle className="mr-2 inline size-4 animate-spin" />Loading orders from the server…</section>
-  if (loadError) return <section role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-6 text-sm text-rose-800"><h2 className="font-semibold">Orders could not be loaded</h2><p className="mt-2">{loadError}</p><button type="button" onClick={() => setAttempt((value) => value + 1)} className="mt-3 rounded border px-3 py-2 text-xs font-semibold">Retry</button></section>
+  const openWebsiteOrder = async (id: string) => {
+    setActiveTab('orders')
+    try {
+      const refreshed = await listOrders()
+      syncOrders(refreshed)
+      const order = refreshed.find((item) => item.id === id)
+      if (order) await openDetails(order)
+      else setError('The converted order was not found in the operational order list.')
+    } catch (caught) {
+      setError(message(caught))
+    }
+  }
+  const tabControls = <nav aria-label="Order workspace views" className="mb-4 flex gap-2 border-b">
+    <button type="button" aria-pressed={activeTab === 'orders'} onClick={() => setActiveTab('orders')} className={`min-h-11 border-b-2 px-3 text-xs font-semibold ${activeTab === 'orders' ? 'border-primary text-primary' : 'border-transparent text-slate-500'}`}>Operational orders</button>
+    {canReviewWebsiteRequests&&<button type="button" aria-pressed={activeTab === 'website-requests'} onClick={() => setActiveTab('website-requests')} className={`min-h-11 border-b-2 px-3 text-xs font-semibold ${activeTab === 'website-requests' ? 'border-primary text-primary' : 'border-transparent text-slate-500'}`}>Website requests{websiteRequests.filter((item)=>item.status==='pending'||item.status==='clarification_requested').length?` (${websiteRequests.filter((item)=>item.status==='pending'||item.status==='clarification_requested').length})`:''}</button>}
+  </nav>
+  if (activeTab === 'website-requests') return <section className="animate-in fade-in duration-300">
+    {tabControls}
+    <header className="mb-4 flex flex-wrap items-end justify-between gap-3"><div><div className="text-xs text-slate-400">Workspace / Sales Department</div><h2 className="mt-1 text-2xl font-bold">Website requests</h2><p className="mt-1 text-sm text-slate-500">Guest requests awaiting review are separate from accepted operational orders.</p></div><button type="button" onClick={()=>void refreshWebsiteRequests()} disabled={websiteRequestsLoading} className="inline-flex min-h-11 items-center gap-2 rounded-lg border px-3 py-2 text-xs font-semibold disabled:opacity-50"><RefreshCw className="size-4"/>Refresh requests</button></header>
+    <p className="mb-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">A submission only records a request. Review availability and final fulfilment before accepting; accepting creates a pending preorder and does not reserve stock or collect payment.</p>
+    {websiteRequestsError&&<p role="alert" className="mb-4 rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800">{websiteRequestsError}</p>}
+    {websiteRequestsLoading?<p role="status" className="rounded-xl border bg-white p-6 text-sm text-slate-500"><LoaderCircle className="mr-2 inline size-4 animate-spin"/>Loading website requests…</p>:websiteRequests.length?<div className="space-y-3">{websiteRequests.map((item)=><WebsiteRequestCard key={item.id} request={item} canDecide={canReviewWebsiteRequests} onRefresh={refreshWebsiteRequests} onDecisionComplete={(updated)=>setWebsiteRequests((current)=>current.map((request)=>request.id===updated.id?updated:request))} onOpenOrder={(id)=>{void openWebsiteOrder(id)}}/>)}</div>:<p className="rounded-xl border border-dashed bg-white p-8 text-center text-sm text-slate-500">No website requests are waiting for review.</p>}
+  </section>
+
+  if (loading && activeTab === 'orders') return <section role="status" className="rounded-xl border bg-white p-8 text-sm text-slate-500"><LoaderCircle className="mr-2 inline size-4 animate-spin" />Loading orders from the server…</section>
+  if (loadError && activeTab === 'orders') return <section role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-6 text-sm text-rose-800"><h2 className="font-semibold">Orders could not be loaded</h2><p className="mt-2">{loadError}</p><button type="button" onClick={() => setAttempt((value) => value + 1)} className="mt-3 rounded border px-3 py-2 text-xs font-semibold">Retry</button></section>
 
   const updateStatus = (order: Order, status: OrderStatus, reason = '') => perform(order, () => changeOrderStatus(order.id, status, reason))
   const beginConfirmation = (order: Order) => {
@@ -406,6 +534,7 @@ export default function OrdersManagement({ state, currentUser, customersLoaded, 
   }
 
   return <section className="animate-in fade-in duration-300">
+    {tabControls}
     <header className="mb-5 space-y-3 sm:flex sm:flex-wrap sm:items-end sm:justify-between sm:gap-3 sm:space-y-0"><div><div className="text-xs text-slate-400">Workspace / Sales Department</div><h2 className="mt-1 text-2xl font-bold">Orders</h2><p className="mt-1 text-sm text-slate-500">Confirm orders to reserve stock; fulfillment creates one sale and dispatches stock.</p></div><div className="grid grid-cols-2 gap-2 sm:flex"><button type="button" onClick={() => setAttempt((value) => value + 1)} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border px-3 py-2 text-xs font-semibold sm:min-h-0"><RefreshCw className="size-4" /> Refresh</button>{canCreate && <button type="button" onClick={() => setEditor(null)} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg bg-primary px-3 py-2 text-xs font-semibold text-primary-foreground sm:min-h-0"><Plus className="size-4" /> Create order</button>}</div></header>
     {error && <p role="alert" className="mb-3 rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800">{error}</p>}
     <section aria-label="Order summary from backend" className="mb-5">

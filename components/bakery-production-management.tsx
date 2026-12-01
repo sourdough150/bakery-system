@@ -711,7 +711,6 @@ export default function BakeryProductionManagement({ canManage, canManageInvento
           {!canManage && <span className="rounded-full bg-slate-100 px-2.5 py-1 text-[10px] font-semibold text-slate-600">View only</span>}
         </div>
         <p className="mt-1 text-sm text-slate-500">Manage bakery products, recipes, production batches, and finished stock.</p>
-        <p role="note" className="mt-2 max-w-3xl rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">Sales and Orders still use their existing product relationships. Bakery lots are managed here and are not dispatched through legacy beverage stock flows.</p>
       </div>
       <button type="button" onClick={() => workspace.refetch()} className="inline-flex min-h-11 items-center gap-2 self-start rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 sm:self-auto"><RefreshCw className="size-4" /> Refresh</button>
     </header>

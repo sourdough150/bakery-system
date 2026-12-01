@@ -750,7 +750,8 @@ export default function AppClient({ children }: { children: React.ReactNode }) {
                   Redirecting to an authorized section…
                 </p>
               )}
-              {companyProfileError && (
+              {companyProfileError &&
+                active === "Company Profile Management" && (
                 <div
                   role="alert"
                   className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-800"
