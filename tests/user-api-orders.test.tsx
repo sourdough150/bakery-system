@@ -3,7 +3,7 @@ import {
   confirmOrder,
   createOrder,
   getOrderDetails,
-  getPendingOrderCount,
+  getOrderAttentionCount,
   listBakeryOrderCatalog,
   listOrders,
 } from "@/lib/user-api";
@@ -117,20 +117,26 @@ describe("orders API client", () => {
     );
   });
 
-  it("loads the pending, non-archived order count without fetching the full order list", async () => {
-    const fetchMock = vi.fn().mockResolvedValue(
-      jsonResponse({
-        orders: [orderResponse],
-        total: 14,
-        page: 1,
-        limit: 1,
-      }),
+  it("combines pending orders and website requests awaiting review without fetching full lists", async () => {
+    const fetchMock = vi.fn().mockImplementation((url: string) =>
+      url.includes("/order-requests/review-count")
+        ? jsonResponse({ count: 3 })
+        : jsonResponse({
+            orders: [orderResponse],
+            total: 14,
+            page: 1,
+            limit: 1,
+          }),
     );
     vi.stubGlobal("fetch", fetchMock);
 
-    await expect(getPendingOrderCount()).resolves.toBe(14);
+    await expect(getOrderAttentionCount()).resolves.toBe(17);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(fetchMock.mock.calls[0]?.[0]).toContain(
       "/orders?status=Pending&archived=false&page=1&limit=1",
+    );
+    expect(fetchMock.mock.calls[1]?.[0]).toContain(
+      "/storefront/order-requests/review-count",
     );
   });
 
@@ -147,8 +153,28 @@ describe("orders API client", () => {
       ),
     );
 
-    await expect(getPendingOrderCount()).rejects.toThrow(
+    await expect(getOrderAttentionCount()).rejects.toThrow(
       "The pending order count returned inconsistent pagination metadata.",
+    );
+  });
+
+  it("rejects invalid website request review counts", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation((url: string) =>
+        url.includes("/order-requests/review-count")
+          ? jsonResponse({ count: -1 })
+          : jsonResponse({
+              orders: [],
+              total: 0,
+              page: 1,
+              limit: 1,
+            }),
+      ),
+    );
+
+    await expect(getOrderAttentionCount()).rejects.toThrow(
+      "The website request review count is invalid.",
     );
   });
 

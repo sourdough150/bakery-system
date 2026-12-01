@@ -1,4 +1,5 @@
 import { cleanup, render, screen, waitFor, fireEvent, within } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import OrdersManagement from '@/components/orders-management'
 import { cloneSeed, money, type Order } from '@/lib/erp'
@@ -12,6 +13,7 @@ const ordersApi = vi.hoisted(() => ({
   listStorefrontOrderRequests: vi.fn(),
   decideStorefrontOrderRequest: vi.fn(),
   retryStorefrontOrderRequestAcknowledgement: vi.fn(),
+  retryStorefrontOrderRequestDeclineEmail: vi.fn(),
   confirmOrder: vi.fn(),
   createOrder: vi.fn(),
 }))
@@ -30,6 +32,7 @@ vi.mock('@/lib/user-api', () => ({
   listStorefrontOrderRequests: ordersApi.listStorefrontOrderRequests,
   decideStorefrontOrderRequest: ordersApi.decideStorefrontOrderRequest,
   retryStorefrontOrderRequestAcknowledgement: ordersApi.retryStorefrontOrderRequestAcknowledgement,
+  retryStorefrontOrderRequestDeclineEmail: ordersApi.retryStorefrontOrderRequestDeclineEmail,
   recordOrderPayment: vi.fn(),
   restoreOrder: vi.fn(),
   updateOrder: vi.fn(),
@@ -72,30 +75,34 @@ function createOrderRecord(id: string, status: Order['status'], total: number, o
 function renderOrders() {
   const state = { ...cloneSeed(), orders: [] }
   render(
-    <OrdersManagement
-      state={state}
-      currentUser={manager}
-      customersLoaded
-      customersApiLoaded
-      customerLoadError=""
-      onRetryCustomers={vi.fn()}
-      onStateChange={vi.fn()}
-    />,
+    <QueryClientProvider client={new QueryClient()}>
+      <OrdersManagement
+        state={state}
+        currentUser={manager}
+        customersLoaded
+        customersApiLoaded
+        customerLoadError=""
+        onRetryCustomers={vi.fn()}
+        onStateChange={vi.fn()}
+      />
+    </QueryClientProvider>,
   )
 }
 
 function renderOrdersForUser(currentUser: UserAccount) {
   const state = { ...cloneSeed(), orders: [] }
   render(
-    <OrdersManagement
-      state={state}
-      currentUser={currentUser}
-      customersLoaded
-      customersApiLoaded
-      customerLoadError=""
-      onRetryCustomers={vi.fn()}
-      onStateChange={vi.fn()}
-    />,
+    <QueryClientProvider client={new QueryClient()}>
+      <OrdersManagement
+        state={state}
+        currentUser={currentUser}
+        customersLoaded
+        customersApiLoaded
+        customerLoadError=""
+        onRetryCustomers={vi.fn()}
+        onStateChange={vi.fn()}
+      />
+    </QueryClientProvider>,
   )
 }
 
@@ -106,10 +113,12 @@ describe('orders-management', () => {
     ordersApi.listBakeryPreorderDemand.mockResolvedValue([])
     ordersApi.listStorefrontOrderRequests.mockResolvedValue([])
     ordersApi.retryStorefrontOrderRequestAcknowledgement.mockResolvedValue({ emailStatus: 'sent' })
+    ordersApi.retryStorefrontOrderRequestDeclineEmail.mockResolvedValue({ emailStatus: 'sent' })
     ordersApi.decideStorefrontOrderRequest.mockImplementation(async (_id: string, decision: { action: string }) => ({
       request: { ...websiteRequest, status: decision.action === 'accept' ? 'accepted' : decision.action === 'decline' ? 'declined' : 'clarification_requested', orderId: 'website-order-1', orderNumber: 'ORD-WEB-000001' },
       orderId: 'website-order-1',
       orderNumber: 'ORD-WEB-000001',
+      declineEmailStatus: decision.action === 'decline' ? 'sent' : undefined,
       replayed: false,
     }))
     ordersApi.confirmOrder.mockImplementation(async (id: string, promisedDate?: string) => ({
@@ -221,6 +230,42 @@ describe('orders-management', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Retry acknowledgement' }))
     await waitFor(() => expect(ordersApi.retryStorefrontOrderRequestAcknowledgement).toHaveBeenCalledWith('website-request-1'))
+  })
+
+  it('emails the customer when a website request is declined', async () => {
+    ordersApi.listOrders.mockResolvedValue(orderRecords)
+    ordersApi.listStorefrontOrderRequests.mockResolvedValue([websiteRequest])
+    renderOrders()
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Website requests (1)' }))
+    fireEvent.change(await screen.findByLabelText(/sent to customer when declining/i), {
+      target: { value: 'We are fully booked for that date.' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Decline request' }))
+
+    await waitFor(() => expect(ordersApi.decideStorefrontOrderRequest).toHaveBeenCalledWith(
+      'website-request-1',
+      { action: 'decline', note: 'We are fully booked for that date.' },
+    ))
+    expect(await screen.findByText('Request declined and customer notified by email.')).toBeTruthy()
+  })
+
+  it('allows staff to retry a failed rejection email', async () => {
+    ordersApi.listOrders.mockResolvedValue(orderRecords)
+    ordersApi.listStorefrontOrderRequests.mockResolvedValue([{
+      ...websiteRequest,
+      status: 'declined',
+      declineEmailStatus: 'failed',
+      declineEmailAttempts: 1,
+      history: [...websiteRequest.history, { type: 'declined', at: new Date().toISOString(), note: 'No capacity' }],
+    }])
+    renderOrders()
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Website requests' }))
+    expect(await screen.findByRole('button', { name: 'Retry rejection email' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Retry rejection email' }))
+
+    await waitFor(() => expect(ordersApi.retryStorefrontOrderRequestDeclineEmail).toHaveBeenCalledWith('website-request-1'))
   })
 
   it('does not expose the website request queue to roles without request-review access', async () => {

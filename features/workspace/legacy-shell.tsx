@@ -8,7 +8,7 @@ import NotificationCenter from "@/components/notification-center";
 import { approvalInboxQueryKeys, useApprovalInbox } from "@/lib/approval-inbox-queries";
 import { initials, navGroups } from "@/lib/erp";
 import { canAccessSection } from "@/lib/authorization";
-import { getPendingOrderCount, UserAccount } from "@/lib/user-api";
+import { getOrderAttentionCount, UserAccount } from "@/lib/user-api";
 
 export const iconMap = Icons as unknown as Record<
   string,
@@ -48,15 +48,15 @@ export function Sidebar({
   const approvalInboxQuery = useApprovalInbox(
     canAccessSection(currentUser.roles, "Approvals"),
   );
-  const pendingOrdersQuery = useQuery({
-    queryKey: ["orders", "pending-count"],
-    queryFn: getPendingOrderCount,
+  const orderAttentionQuery = useQuery({
+    queryKey: ["orders", "attention-count"],
+    queryFn: getOrderAttentionCount,
     enabled: canReadSales,
     staleTime: 15_000,
     refetchInterval: 30_000,
   });
   const approvalInProgressCount = approvalInboxQuery.data?.counts.inProgress;
-  const pendingOrderCount = pendingOrdersQuery.data;
+  const orderAttentionCount = orderAttentionQuery.data;
   const visibleNavGroups = navGroups
     .map((group) => ({
       ...group,
@@ -134,10 +134,10 @@ export function Sidebar({
                   <button
                     key={item.label}
                     title={collapsed
-                      ? `${item.label}${comingSoon ? " (coming soon!)" : ""}${item.label === "Approvals" && approvalInProgressCount !== undefined ? ` · ${approvalInProgressCount} in progress` : ""}${item.label === "Orders" && pendingOrderCount !== undefined ? ` · ${pendingOrderCount} pending` : ""}`
+                      ? `${item.label}${comingSoon ? " (coming soon!)" : ""}${item.label === "Approvals" && approvalInProgressCount !== undefined ? ` · ${approvalInProgressCount} in progress` : ""}${item.label === "Orders" && orderAttentionCount !== undefined ? ` · ${orderAttentionCount} awaiting attention` : ""}`
                       : undefined}
                     aria-label={
-                      `${comingSoon ? `${item.label} (coming soon!)` : item.label}${item.label === "Approvals" && approvalInProgressCount !== undefined ? `, ${approvalInProgressCount} in progress` : item.label === "Approvals" && approvalInboxQuery.isError ? ", in-progress count unavailable" : ""}${item.label === "Orders" && pendingOrderCount !== undefined ? `, ${pendingOrderCount} pending` : item.label === "Orders" && pendingOrdersQuery.isError ? ", pending count unavailable" : ""}`
+                      `${comingSoon ? `${item.label} (coming soon!)` : item.label}${item.label === "Approvals" && approvalInProgressCount !== undefined ? `, ${approvalInProgressCount} in progress` : item.label === "Approvals" && approvalInboxQuery.isError ? ", in-progress count unavailable" : ""}${item.label === "Orders" && orderAttentionCount !== undefined ? `, ${orderAttentionCount} awaiting attention` : item.label === "Orders" && orderAttentionQuery.isError ? ", awaiting-attention count unavailable" : ""}`
                     }
                     disabled={comingSoon}
                     onClick={() => {
@@ -145,7 +145,7 @@ export function Sidebar({
                         void queryClient.invalidateQueries({ queryKey: approvalInboxQueryKeys.all });
                       }
                       if (item.label === "Orders") {
-                        void queryClient.invalidateQueries({ queryKey: ["orders", "pending-count"] });
+                        void queryClient.invalidateQueries({ queryKey: ["orders", "attention-count"] });
                       }
                       setActive(item.label);
                     }}
@@ -173,9 +173,9 @@ export function Sidebar({
                           ? approvalInProgressCount === undefined
                             ? approvalInboxQuery.isError ? "!" : "…"
                             : approvalInProgressCount > 99 ? "99+" : approvalInProgressCount
-                          : pendingOrderCount === undefined
-                            ? pendingOrdersQuery.isError ? "!" : "…"
-                            : pendingOrderCount > 99 ? "99+" : pendingOrderCount}
+                          : orderAttentionCount === undefined
+                            ? orderAttentionQuery.isError ? "!" : "…"
+                            : orderAttentionCount > 99 ? "99+" : orderAttentionCount}
                       </span>
                     )}
                     {!collapsed && active === item.label && (

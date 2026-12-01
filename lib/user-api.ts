@@ -332,6 +332,10 @@ export type StorefrontOrderRequest = {
   emailAttempts: number;
   emailAttemptStartedAt?: string | null;
   emailLastError?: string;
+  declineEmailStatus?: "pending" | "sending" | "sent" | "failed";
+  declineEmailAttempts?: number;
+  declineEmailAttemptStartedAt?: string | null;
+  declineEmailLastError?: string;
   createdAt: string;
   updatedAt: string;
 };
@@ -2124,19 +2128,22 @@ export async function listBakeryOrderCatalog() {
   return result.products;
 }
 
-export async function getPendingOrderCount() {
+export async function getOrderAttentionCount() {
   const search = new URLSearchParams({
     status: "Pending",
     archived: "false",
     page: "1",
     limit: "1",
   });
-  const result = await request<{
-    orders: OrderApiRecord[];
-    total: number;
-    page?: number;
-    limit?: number;
-  }>(`/orders?${search}`);
+  const [result, reviewCount] = await Promise.all([
+    request<{
+      orders: OrderApiRecord[];
+      total: number;
+      page?: number;
+      limit?: number;
+    }>(`/orders?${search}`),
+    request<{ count: number }>("/storefront/order-requests/review-count"),
+  ]);
   if (
     !Array.isArray(result.orders) ||
     !Number.isSafeInteger(result.total) ||
@@ -2148,7 +2155,14 @@ export async function getPendingOrderCount() {
       "The pending order count returned inconsistent pagination metadata.",
     );
   }
-  return result.total;
+  if (!Number.isSafeInteger(reviewCount.count) || reviewCount.count < 0) {
+    throw new Error("The website request review count is invalid.");
+  }
+  const total = result.total + reviewCount.count;
+  if (!Number.isSafeInteger(total)) {
+    throw new Error("The combined order attention count is invalid.");
+  }
+  return total;
 }
 
 export async function listBakeryPreorderDemand() {
@@ -2203,6 +2217,7 @@ export async function decideStorefrontOrderRequest(
     request: StorefrontOrderRequest;
     orderId?: string;
     orderNumber?: string;
+    declineEmailStatus?: "sent" | "failed" | "sending";
     replayed: boolean;
   }>(`/storefront/order-requests/${encodeURIComponent(id)}/${decision.action}`, {
     method: "POST",
@@ -2219,6 +2234,13 @@ export async function decideStorefrontOrderRequest(
 export async function retryStorefrontOrderRequestAcknowledgement(id: string) {
   return request<{ emailStatus: "sent" | "failed" | "sending" }>(
     `/storefront/order-requests/${encodeURIComponent(id)}/retry-email`,
+    { method: "POST", body: JSON.stringify({}) },
+  );
+}
+
+export async function retryStorefrontOrderRequestDeclineEmail(id: string) {
+  return request<{ emailStatus: "sent" | "failed" | "sending" }>(
+    `/storefront/order-requests/${encodeURIComponent(id)}/retry-decline-email`,
     { method: "POST", body: JSON.stringify({}) },
   );
 }
