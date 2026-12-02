@@ -1,8 +1,8 @@
 const APP_SHELL = [
   "/",
   "/manifest.webmanifest",
-  "/logo%20-%20192x192.jpeg",
-  "/logo%20512x512.jpeg",
+  "/logo%20-%20192x192.png",
+  "/logo%20512x512.png",
 ];
 
 const CACHE_NAME = "anli-shell-v2";
@@ -82,7 +82,7 @@ self.addEventListener("fetch", (event) => {
   }
 
   if (
-    /(?:^\/|\.(?:js|css|png|jpg|jpeg|svg|webp|ico|json|woff2?|ttf))$/.test(
+    /(?:^\/|\.(?:js|css|png|jpg|png|svg|webp|ico|json|woff2?|ttf))$/.test(
       url.pathname,
     )
   ) {

@@ -1,6 +1,6 @@
 {
-  "name": "ANLI Management System",
-  "short_name": "ANLI",
+  "name": "SDB Management System",
+  "short_name": "SDB",
   "description": "Business operations, inventory, payroll, and workspace management dashboard",
   "start_url": "/",
   "display": "standalone",
@@ -11,21 +11,21 @@
   "lang": "en",
   "icons": [
     {
-      "src": "/logo%20-%20192x192.jpeg",
+      "src": "/logo%20-%20192x192.png",
       "sizes": "192x192",
-      "type": "image/jpeg",
+      "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "/logo%20512x512.jpeg",
+      "src": "/logo%20512x512.png",
       "sizes": "512x512",
-      "type": "image/jpeg",
+      "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "/logo%20512x512.jpeg",
+      "src": "/logo%20512x512.png",
       "sizes": "512x512",
-      "type": "image/jpeg",
+      "type": "image/png",
       "purpose": "maskable"
     }
   ]
