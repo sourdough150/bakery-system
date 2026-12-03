@@ -250,10 +250,11 @@ function MessagesWorkspace({
   const [inboxCounts, setInboxCounts] = useState<
     Partial<Record<WebsiteInboxKey, { total: number; unread: number }>>
   >({});
-  const [allUnreadCount, setAllUnreadCount] = useState(0);
+  const [summaryRefresh, setSummaryRefresh] = useState(0);
   const [statusFilter, setStatusFilter] = useState("all");
   const [typeFilter, setTypeFilter] = useState("all");
   const [loading, setLoading] = useState(true);
+  const [selectedLoading, setSelectedLoading] = useState(false);
   const [refresh, setRefresh] = useState(0);
   const [syncTrigger, setSyncTrigger] = useState(0);
   const [syncing, setSyncing] = useState(false);
@@ -266,7 +267,6 @@ function MessagesWorkspace({
   const [messageText, setMessageText] = useState("");
   const [sending, setSending] = useState(false);
   const [downloadingAttachment, setDownloadingAttachment] = useState("");
-  const unreadConversationIds = useRef(new Set<string>());
   const mobileCloseButtonRef = useRef<HTMLButtonElement>(null);
   const mobilePreviousFocusRef = useRef<HTMLElement | null>(null);
   const mobileCloseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -311,11 +311,11 @@ function MessagesWorkspace({
         const nextItems = result.items;
         setTotal(result.total);
         setItems(nextItems);
-        setSelectedId((current) =>
-          current && nextItems.some((item) => recordId(item) === current)
-            ? current
-            : nextItems[0] ? recordId(nextItems[0]) : "",
-        );
+        setSelectedId((current) => {
+          if (current && nextItems.some((item) => recordId(item) === current)) return current;
+          const isDesktop = window.matchMedia("(min-width: 1024px)").matches;
+          return isDesktop && nextItems[0] ? recordId(nextItems[0]) : "";
+        });
       })
       .catch((reason: unknown) => {
         if (active) onError(errorText(reason, "Could not load website messages."));
@@ -330,14 +330,13 @@ function MessagesWorkspace({
       .then(({ messages }) => {
         if (active) {
           setInboxCounts(messages.inboxes);
-          setAllUnreadCount(messages.unread);
         }
       })
       .catch((reason: unknown) => {
         if (active) onError(errorText(reason, "Could not load inbox counts."));
       });
     return () => { active = false; };
-  }, [onError, refresh]);
+  }, [onError, refresh, summaryRefresh]);
 
   useEffect(() => {
     let active = true;
@@ -354,34 +353,25 @@ function MessagesWorkspace({
   useEffect(() => {
     if (!selectedId) {
       setSelected(null);
+      setSelectedLoading(false);
       return;
     }
     let active = true;
+    setSelectedLoading(true);
     getWebsiteConversation(selectedId)
       .then(({ conversation }) => {
         if (active) {
           setSelected(conversation);
-          if (unreadConversationIds.current.delete(selectedId)) {
-            setInboxCounts((current) => {
-              const inboxCount = current[conversation.inboxKey];
-              if (!inboxCount) return current;
-              return {
-                ...current,
-                [conversation.inboxKey]: {
-                  ...inboxCount,
-                  unread: Math.max(0, inboxCount.unread - 1),
-                },
-              };
-            });
-          }
           setItems((current) => current.map((item) =>
             recordId(item) === selectedId ? { ...item, unread: false } : item,
           ));
+          setSummaryRefresh((value) => value + 1);
         }
       })
       .catch((reason: unknown) => {
         if (active) onError(errorText(reason, "Could not load this conversation."));
-      });
+      })
+      .finally(() => { if (active) setSelectedLoading(false); });
     return () => { active = false; };
   }, [onError, selectedId, refresh]);
 
@@ -433,6 +423,10 @@ function MessagesWorkspace({
   const openCount = useMemo(
     () => items.filter((item) => !["closed", "converted_to_order"].includes(item.status)).length,
     [items],
+  );
+  const allUnreadCount = availableInboxes.reduce(
+    (count, inbox) => count + (inboxCounts[inbox]?.unread || 0),
+    0,
   );
   const inboxTabs: Array<{ key: WebsiteInboxKey | "all"; label: string; unread: number }> = [
     { key: "all", label: "All inboxes", unread: allUnreadCount },
@@ -659,7 +653,6 @@ function MessagesWorkspace({
                   type="button"
                   key={id}
                   onClick={() => {
-                    if (item.unread) unreadConversationIds.current.add(id);
                     if (selectedId !== id) setSelected(null);
                     setSelectedId(id);
                     setComposer("reply");
@@ -668,19 +661,21 @@ function MessagesWorkspace({
                       openMobileDetail();
                     }
                   }}
-                  className={`block w-full border-b border-slate-100 px-4 py-3 text-left hover:bg-slate-50 ${selectedId === id ? "bg-violet-50/70" : ""}`}
+                  className={`block min-w-0 w-full border-b border-slate-100 px-4 py-3 text-left hover:bg-slate-50 ${selectedId === id ? "bg-violet-50/70" : ""}`}
                 >
-                  <span className="flex items-center justify-between gap-2">
-                    <span className="truncate text-sm font-semibold text-slate-900">{item.customerName || item.customerEmail}</span>
+                  <span className="flex min-w-0 w-full items-center justify-between gap-2">
+                    <span className="min-w-0 flex-1 truncate text-sm font-semibold text-slate-900">{item.customerName || item.customerEmail}</span>
                     {item.unread && <span className="size-2 shrink-0 rounded-full bg-violet-600" aria-label="Unread" />}
                   </span>
-                  <span className="mt-1 flex items-center justify-between gap-2 text-[11px] text-slate-500">
-                    <span className="truncate">
+                  <span className="mt-1 flex min-w-0 w-full items-center justify-between gap-2 text-[11px] text-slate-500">
+                    <span className="min-w-0 flex-1 truncate">
                       {item.channel === "email" ? `${inboxLabel(item.inboxKey)} · Email` : "Website form"} · {messageCategory(item.type)}
                     </span>
                     <span className="shrink-0">{displayDate(item.lastMessageAt)}</span>
                   </span>
-                  <span className="mt-1 block truncate text-xs text-slate-600">{item.lastMessagePreview || item.subject}</span>
+                  <span className="mt-1 block min-w-0 max-w-full overflow-hidden break-words text-xs leading-4 text-slate-600 [overflow-wrap:anywhere] line-clamp-2">
+                    {item.lastMessagePreview || item.subject}
+                  </span>
                 </button>
               );
             })}
@@ -714,7 +709,11 @@ function MessagesWorkspace({
           >
             <span className="h-1 w-10 rounded-full bg-slate-300" />
           </div>
-          {!selected ? (
+          {selectedLoading ? (
+            <div role="status" className="grid flex-1 place-items-center p-8 text-center text-sm text-slate-500">
+              <span><RefreshCw className="mx-auto mb-3 animate-spin text-violet-600" size={24} />Loading conversation…</span>
+            </div>
+          ) : !selected ? (
             <div className="grid flex-1 place-items-center p-8 text-center text-sm text-slate-500">
               <div><Mail className="mx-auto mb-3 text-slate-400" size={28} /><p>Select a conversation to view its history.</p></div>
             </div>
