@@ -1,6 +1,13 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
 import {
   Archive,
   ArrowUpRight,
@@ -17,6 +24,7 @@ import {
   Send,
   StickyNote,
   UsersRound,
+  X,
 } from "lucide-react";
 import { hasAnyDepartmentRole } from "@/lib/authorization";
 import {
@@ -249,11 +257,22 @@ function MessagesWorkspace({
   const [refresh, setRefresh] = useState(0);
   const [syncTrigger, setSyncTrigger] = useState(0);
   const [syncing, setSyncing] = useState(false);
+  const [mobileDetailOpen, setMobileDetailOpen] = useState(false);
+  const [mobileSheetClosing, setMobileSheetClosing] = useState(false);
+  const [mobileSheetEntered, setMobileSheetEntered] = useState(false);
+  const [mobileSheetDragging, setMobileSheetDragging] = useState(false);
+  const [mobileSheetOffset, setMobileSheetOffset] = useState(0);
   const [composer, setComposer] = useState<"reply" | "note">("reply");
   const [messageText, setMessageText] = useState("");
   const [sending, setSending] = useState(false);
   const [downloadingAttachment, setDownloadingAttachment] = useState("");
   const unreadConversationIds = useRef(new Set<string>());
+  const mobileCloseButtonRef = useRef<HTMLButtonElement>(null);
+  const mobilePreviousFocusRef = useRef<HTMLElement | null>(null);
+  const mobileCloseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const mobileSheetClosingRef = useRef(false);
+  const mobileSheetDragStartRef = useRef<number | null>(null);
+  const mobileSheetDragOffsetRef = useRef(0);
 
   useEffect(() => {
     let active = true;
@@ -366,6 +385,51 @@ function MessagesWorkspace({
     return () => { active = false; };
   }, [onError, selectedId, refresh]);
 
+  useEffect(() => {
+    if (!mobileDetailOpen) return;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const animationFrame = window.requestAnimationFrame(() => {
+      mobileCloseButtonRef.current?.focus();
+    });
+    const desktopQuery = window.matchMedia("(min-width: 1024px)");
+    const handleViewportChange = (event: MediaQueryListEvent) => {
+      if (!event.matches) return;
+      if (mobileCloseTimerRef.current) clearTimeout(mobileCloseTimerRef.current);
+      setMobileDetailOpen(false);
+      setMobileSheetClosing(false);
+      setMobileSheetEntered(false);
+      setMobileSheetDragging(false);
+      setMobileSheetOffset(0);
+      mobileSheetClosingRef.current = false;
+      mobileSheetDragStartRef.current = null;
+      mobileSheetDragOffsetRef.current = 0;
+      mobileCloseTimerRef.current = null;
+      if (mobilePreviousFocusRef.current?.isConnected) mobilePreviousFocusRef.current.focus();
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") closeMobileDetail();
+    };
+    desktopQuery.addEventListener("change", handleViewportChange);
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      window.cancelAnimationFrame(animationFrame);
+      desktopQuery.removeEventListener("change", handleViewportChange);
+      window.removeEventListener("keydown", handleKeyDown);
+      document.body.style.overflow = previousOverflow;
+    };
+  }, [mobileDetailOpen]);
+
+  useEffect(() => {
+    if (!mobileDetailOpen) return;
+    const animationFrame = window.requestAnimationFrame(() => setMobileSheetEntered(true));
+    return () => window.cancelAnimationFrame(animationFrame);
+  }, [mobileDetailOpen]);
+
+  useEffect(() => () => {
+    if (mobileCloseTimerRef.current) clearTimeout(mobileCloseTimerRef.current);
+  }, []);
+
   const openCount = useMemo(
     () => items.filter((item) => !["closed", "converted_to_order"].includes(item.status)).length,
     [items],
@@ -381,6 +445,62 @@ function MessagesWorkspace({
   const canReplyToSelected = Boolean(
     selected && availableInboxes.includes(selected.inboxKey),
   );
+
+  function openMobileDetail() {
+    const activeElement = document.activeElement;
+    mobilePreviousFocusRef.current = activeElement instanceof HTMLElement ? activeElement : null;
+    mobileSheetClosingRef.current = false;
+    setMobileSheetClosing(false);
+    setMobileSheetEntered(false);
+    setMobileSheetOffset(0);
+    setMobileDetailOpen(true);
+  }
+
+  function closeMobileDetail() {
+    if (!mobileDetailOpen || mobileSheetClosingRef.current) return;
+    mobileSheetClosingRef.current = true;
+    setMobileSheetClosing(true);
+    mobileSheetDragStartRef.current = null;
+    setMobileSheetDragging(false);
+    if (mobileCloseTimerRef.current) clearTimeout(mobileCloseTimerRef.current);
+    mobileCloseTimerRef.current = setTimeout(() => {
+      setMobileDetailOpen(false);
+      setMobileSheetClosing(false);
+      setMobileSheetEntered(false);
+      setMobileSheetOffset(0);
+      mobileSheetClosingRef.current = false;
+      mobileCloseTimerRef.current = null;
+      if (mobilePreviousFocusRef.current?.isConnected) mobilePreviousFocusRef.current.focus();
+    }, 220);
+  }
+
+  function beginMobileSheetDrag(event: ReactPointerEvent<HTMLDivElement>) {
+    if (event.button !== 0 || mobileSheetClosingRef.current) return;
+    mobileSheetDragStartRef.current = event.clientY;
+    mobileSheetDragOffsetRef.current = 0;
+    setMobileSheetDragging(true);
+    setMobileSheetOffset(0);
+    event.currentTarget.setPointerCapture(event.pointerId);
+  }
+
+  function moveMobileSheetDrag(event: ReactPointerEvent<HTMLDivElement>) {
+    if (mobileSheetDragStartRef.current === null) return;
+    const offset = Math.max(0, event.clientY - mobileSheetDragStartRef.current);
+    mobileSheetDragOffsetRef.current = offset;
+    setMobileSheetOffset(offset);
+  }
+
+  function endMobileSheetDrag() {
+    if (mobileSheetDragStartRef.current === null) return;
+    mobileSheetDragStartRef.current = null;
+    setMobileSheetDragging(false);
+    if (mobileSheetDragOffsetRef.current > 100) {
+      closeMobileDetail();
+      return;
+    }
+    mobileSheetDragOffsetRef.current = 0;
+    setMobileSheetOffset(0);
+  }
 
   async function saveConversation(update: { status?: WebsiteConversationStatus; assignedTo?: string | null }) {
     if (!selected) return;
@@ -470,7 +590,8 @@ function MessagesWorkspace({
   }
 
   return (
-    <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+    <>
+    <section className="relative overflow-visible rounded-2xl border border-slate-200 bg-white shadow-sm lg:overflow-hidden">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-4 py-3">
         <div>
           <h2 className="font-semibold text-slate-900">Customer inbox</h2>
@@ -504,7 +625,7 @@ function MessagesWorkspace({
           </button>
         ))}
       </div>
-      <div className="grid min-h-[650px] lg:grid-cols-[290px_minmax(0,1fr)] xl:grid-cols-[310px_minmax(0,1fr)_250px]">
+      <div className="grid min-h-0 lg:min-h-[650px] lg:grid-cols-[290px_minmax(0,1fr)] xl:grid-cols-[310px_minmax(0,1fr)_250px]">
         <aside className="border-b border-slate-200 lg:border-b-0 lg:border-r">
           <form
             className="space-y-2 border-b border-slate-200 p-3"
@@ -528,7 +649,7 @@ function MessagesWorkspace({
               </select>
             </div>
           </form>
-          <div className="max-h-[600px] overflow-y-auto">
+          <div className="max-h-[min(60vh,600px)] overflow-y-auto lg:max-h-[600px]">
             {loading && <p className="p-5 text-sm text-slate-500">Loading conversations…</p>}
             {!loading && !items.length && <p className="p-5 text-sm text-slate-500">No conversations match these filters.</p>}
             {items.map((item) => {
@@ -539,9 +660,13 @@ function MessagesWorkspace({
                   key={id}
                   onClick={() => {
                     if (item.unread) unreadConversationIds.current.add(id);
+                    if (selectedId !== id) setSelected(null);
                     setSelectedId(id);
                     setComposer("reply");
                     setMessageText("");
+                    if (window.matchMedia("(max-width: 1023px)").matches) {
+                      openMobileDetail();
+                    }
                   }}
                   className={`block w-full border-b border-slate-100 px-4 py-3 text-left hover:bg-slate-50 ${selectedId === id ? "bg-violet-50/70" : ""}`}
                 >
@@ -563,7 +688,32 @@ function MessagesWorkspace({
           <PaginationControls page={page} total={total} onPageChange={setPage} label="Messages" />
         </aside>
 
-        <div className="flex min-w-0 flex-col">
+        <div
+          role={mobileDetailOpen ? "dialog" : undefined}
+          aria-modal={mobileDetailOpen ? true : undefined}
+          aria-labelledby={mobileDetailOpen ? "selected-conversation-title" : undefined}
+          className={`min-w-0 flex-col ${
+            mobileDetailOpen
+              ? "fixed inset-x-0 bottom-0 z-[61] flex h-[88dvh] max-h-[92dvh] overflow-hidden rounded-t-2xl bg-white shadow-2xl transition-transform ease-out motion-reduce:transition-none lg:static lg:z-auto lg:h-auto lg:max-h-none lg:rounded-none lg:shadow-none lg:transition-none"
+              : "hidden"
+          } lg:flex`}
+          style={mobileDetailOpen ? {
+            transform: mobileSheetClosing || !mobileSheetEntered
+              ? "translateY(100%)"
+              : `translateY(${mobileSheetOffset}px)`,
+            transitionDuration: mobileSheetDragging ? "0ms" : "220ms",
+          } : undefined}
+        >
+          <div
+            className="flex shrink-0 cursor-grab justify-center py-2 touch-none active:cursor-grabbing lg:hidden"
+            aria-label="Drag down to close the selected message"
+            onPointerDown={beginMobileSheetDrag}
+            onPointerMove={moveMobileSheetDrag}
+            onPointerUp={endMobileSheetDrag}
+            onPointerCancel={endMobileSheetDrag}
+          >
+            <span className="h-1 w-10 rounded-full bg-slate-300" />
+          </div>
           {!selected ? (
             <div className="grid flex-1 place-items-center p-8 text-center text-sm text-slate-500">
               <div><Mail className="mx-auto mb-3 text-slate-400" size={28} /><p>Select a conversation to view its history.</p></div>
@@ -574,10 +724,21 @@ function MessagesWorkspace({
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div className="min-w-0">
                     <p className="text-xs font-semibold uppercase tracking-wide text-violet-700">{selected.channel === "email" ? `${inboxLabel(selected.inboxKey)} inbox` : "Website form"} · {messageCategory(selected.type)} · {selected.reference}</p>
-                    <h3 className="mt-1 truncate text-lg font-semibold text-slate-950">{selected.subject || "Website message"}</h3>
+                    <h3 id="selected-conversation-title" className="mt-1 truncate text-lg font-semibold text-slate-950">{selected.subject || "Website message"}</h3>
                     <p className="text-sm text-slate-600">{selected.customerName || "Website customer"} · <a className="text-violet-700 underline" href={`mailto:${selected.customerEmail}`}>{selected.customerEmail}</a></p>
                   </div>
-                  <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-medium text-slate-700">{selected.channel === "email" ? "Email" : "Website form"}</span>
+                  <div className="flex items-start gap-2">
+                    <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-medium text-slate-700">{selected.channel === "email" ? "Email" : "Website form"}</span>
+                    <button
+                      ref={mobileCloseButtonRef}
+                      type="button"
+                      onClick={closeMobileDetail}
+                      aria-label="Close selected message"
+                      className="grid size-8 shrink-0 place-items-center rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 lg:hidden"
+                    >
+                      <X size={16} />
+                    </button>
+                  </div>
                 </div>
                 {selected.customOrder && (
                   <div className="mt-4 grid gap-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950 sm:grid-cols-2">
@@ -590,6 +751,21 @@ function MessagesWorkspace({
                     <p className="font-medium sm:col-span-2">Enquiry only. It has not been converted to a confirmed order.</p>
                   </div>
                 )}
+                <div className="mt-4 grid grid-cols-2 gap-2 xl:hidden">
+                  <label className="text-[11px] font-medium text-slate-500" htmlFor="mobile-conversation-status">
+                    Status
+                    <select id="mobile-conversation-status" disabled={!selected} value={selected.status} onChange={(event) => void saveConversation({ status: event.target.value as WebsiteConversationStatus })} className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-2 py-2 text-xs text-slate-800">
+                      {Object.entries(STATUS_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                    </select>
+                  </label>
+                  <label className="text-[11px] font-medium text-slate-500" htmlFor="mobile-conversation-assignee">
+                    Assigned to
+                    <select id="mobile-conversation-assignee" disabled={!selected} value={assignedUserId(selected)} onChange={(event) => void saveConversation({ assignedTo: event.target.value || null })} className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-2 py-2 text-xs text-slate-800">
+                      <option value="">Unassigned</option>
+                      {assignees.map((user) => <option key={user._id} value={user._id}>{user.name}</option>)}
+                    </select>
+                  </label>
+                </div>
               </header>
               <div className="min-h-0 flex-1 space-y-3 overflow-y-auto bg-slate-50/70 px-4 py-4">
                 {(selected.messages || []).map((message) => (
@@ -668,7 +844,7 @@ function MessagesWorkspace({
           )}
         </div>
 
-        <aside className="space-y-4 border-t border-slate-200 bg-slate-50/50 p-4 xl:border-l xl:border-t-0">
+        <aside className="hidden space-y-4 border-t border-slate-200 bg-slate-50/50 p-4 xl:block xl:border-l xl:border-t-0">
           <div>
             <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500">Conversation details</h3>
             <dl className="mt-3 space-y-3 text-sm">
@@ -685,7 +861,16 @@ function MessagesWorkspace({
           </div>
         </aside>
       </div>
+      {mobileDetailOpen && (
+        <button
+          type="button"
+          aria-label="Close selected message"
+          onClick={closeMobileDetail}
+          className="fixed inset-0 z-[60] bg-slate-950/45 animate-in fade-in duration-200 lg:hidden"
+        />
+      )}
     </section>
+    </>
   );
 }
 
