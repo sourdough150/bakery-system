@@ -4299,6 +4299,19 @@ export function listWebsiteConversations(filters: CommunicationsListFilters = {}
   }>(`/website-communications/messages${query}`);
 }
 
+export function syncResendInboxMessages(inbox: WebsiteInboxKey | "all" = "all") {
+  return request<{
+    sync: {
+      inboxes: Array<{ inbox: WebsiteInboxKey; threads: number }>;
+      threadCount: number;
+      messageCount: number;
+    };
+  }>("/website-communications/messages/sync", {
+    method: "POST",
+    body: JSON.stringify({ inbox }),
+  });
+}
+
 export function listMessageAssignees(inbox?: WebsiteInboxKey) {
   const query = communicationsQuery({ inbox });
   return request<{ items: Array<{ _id: string; name: string; email: string; roles: UserRole[] }> }>(

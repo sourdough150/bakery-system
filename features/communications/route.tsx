@@ -35,6 +35,7 @@ import {
   sendNewsletterCampaign,
   sendNewsletterCampaignTest,
   sendWebsiteConversationReply,
+  syncResendInboxMessages,
   updateNewsletterCampaign,
   updateNewsletterSubscriberStatus,
   updateWebsiteConversation,
@@ -246,11 +247,29 @@ function MessagesWorkspace({
   const [typeFilter, setTypeFilter] = useState("all");
   const [loading, setLoading] = useState(true);
   const [refresh, setRefresh] = useState(0);
+  const [syncTrigger, setSyncTrigger] = useState(0);
+  const [syncing, setSyncing] = useState(false);
   const [composer, setComposer] = useState<"reply" | "note">("reply");
   const [messageText, setMessageText] = useState("");
   const [sending, setSending] = useState(false);
   const [downloadingAttachment, setDownloadingAttachment] = useState("");
   const unreadConversationIds = useRef(new Set<string>());
+
+  useEffect(() => {
+    let active = true;
+    setSyncing(true);
+    syncResendInboxMessages(inboxFilter)
+      .then(() => {
+        if (active) setRefresh((value) => value + 1);
+      })
+      .catch((reason: unknown) => {
+        if (active) onError(errorText(reason, "Could not sync Resend inbox messages."));
+      })
+      .finally(() => {
+        if (active) setSyncing(false);
+      });
+    return () => { active = false; };
+  }, [inboxFilter, onError, syncTrigger]);
 
   useEffect(() => {
     let active = true;
@@ -457,8 +476,8 @@ function MessagesWorkspace({
           <h2 className="font-semibold text-slate-900">Customer inbox</h2>
           <p className="text-xs text-slate-500">{openCount} open on this page · {total} total matching</p>
         </div>
-        <button type="button" onClick={() => setRefresh((value) => value + 1)} className="inline-flex items-center gap-2 rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-700 hover:bg-slate-50">
-          <RefreshCw size={15} /> Refresh
+        <button type="button" onClick={() => setSyncTrigger((value) => value + 1)} disabled={syncing} className="inline-flex items-center gap-2 rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-700 hover:bg-slate-50 disabled:cursor-wait disabled:opacity-60">
+          <RefreshCw size={15} className={syncing ? "animate-spin" : ""} /> {syncing ? "Syncing…" : "Refresh"}
         </button>
       </div>
       <div className="flex gap-1 overflow-x-auto border-b border-slate-200 px-3 pt-2" role="tablist" aria-label="Filter by inbox">
