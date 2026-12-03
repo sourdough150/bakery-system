@@ -2644,7 +2644,7 @@ export const navGroups = [
     label: "Overview",
     items: [
       { label: "Dashboard", icon: "LayoutDashboard" },
-      { label: "Website Communications", icon: "MessageSquareText" },
+      { label: "Communications", icon: "MessageSquareText" },
       { label: "Approvals", icon: "ClipboardCheck" },
       { label: "Auditing", icon: "ScrollText" },
       { label: "Analysis", icon: "ChartSpline" },

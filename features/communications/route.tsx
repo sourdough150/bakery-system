@@ -1,14 +1,16 @@
 "use client";
 
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
   Archive,
   ArrowUpRight,
   Check,
   CircleAlert,
+  Download,
   Mail,
   Megaphone,
   MessageSquareText,
+  Paperclip,
   Plus,
   RefreshCw,
   Search,
@@ -21,6 +23,8 @@ import {
   addWebsiteConversationNote,
   createNewsletterCampaign,
   deleteNewsletterSubscriber,
+  getWebsiteCommunicationSummary,
+  getWebsiteConversationAttachmentDownload,
   getWebsiteConversation,
   listMessageAssignees,
   listNewsletterCampaigns,
@@ -39,6 +43,7 @@ import {
   type NewsletterSubscriber,
   type WebsiteConversation,
   type WebsiteConversationStatus,
+  type WebsiteInboxKey,
 } from "@/lib/user-api";
 import { useWorkspace } from "@/features/workspace/workspace-context";
 
@@ -90,6 +95,17 @@ function messageCategory(type: WebsiteConversation["type"]) {
   return "Contact";
 }
 
+function inboxLabel(inbox: WebsiteInboxKey) {
+  if (inbox === "orders") return "Orders";
+  if (inbox === "sales") return "Sales";
+  return "Info";
+}
+
+function fileSizeLabel(sizeBytes: number) {
+  if (sizeBytes < 1024 * 1024) return `${Math.max(1, Math.round(sizeBytes / 1024))} KB`;
+  return `${(sizeBytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
 function errorText(error: unknown, fallback: string) {
   return error instanceof Error ? error.message : fallback;
 }
@@ -124,6 +140,18 @@ function PaginationControls({
 
 export default function WebsiteCommunicationsRoute() {
   const { currentUser } = useWorkspace();
+  const isSuperAdmin = currentUser.roles.includes("Super Admin");
+  const isGeneralManager = currentUser.roles.includes("General Manager");
+  const hasOperationalInboxAccess = hasAnyDepartmentRole(currentUser.roles, [
+    "Admin",
+    "General Manager",
+    "Sales Manager",
+    "Marketing Manager",
+  ]);
+  const availableInboxes: WebsiteInboxKey[] = [
+    ...(isSuperAdmin || isGeneralManager ? ["info" as const] : []),
+    ...(hasOperationalInboxAccess ? ["orders" as const, "sales" as const] : []),
+  ];
   const canManageMessages = hasAnyDepartmentRole(currentUser.roles, [
     "Admin",
     "General Manager",
@@ -141,7 +169,7 @@ export default function WebsiteCommunicationsRoute() {
   if (!canManageMessages && !canManageNewsletter) {
     return (
       <section className="rounded-2xl border border-slate-200 bg-white p-8">
-        <h1 className="text-xl font-semibold text-slate-900">Website Communications</h1>
+        <h1 className="text-xl font-semibold text-slate-900">Communications</h1>
         <p className="mt-2 text-sm text-slate-600">You do not have access to this workspace.</p>
       </section>
     );
@@ -152,8 +180,8 @@ export default function WebsiteCommunicationsRoute() {
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <p className="text-xs font-semibold uppercase tracking-[0.18em] text-violet-700">Overview</p>
-          <h1 className="mt-1 text-2xl font-semibold tracking-tight text-slate-950">Website Communications</h1>
-          <p className="mt-1 text-sm text-slate-600">Manage customer conversations and consent-based bakery email updates.</p>
+          <h1 className="mt-1 text-2xl font-semibold tracking-tight text-slate-950">Communications</h1>
+          <p className="mt-1 text-sm text-slate-600">Manage customer inboxes and consent-based bakery email updates.</p>
         </div>
         <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white p-1 shadow-sm" role="tablist" aria-label="Communication area">
           {canManageMessages && (
@@ -164,7 +192,7 @@ export default function WebsiteCommunicationsRoute() {
               onClick={() => { setTab("messages"); setError(""); }}
               className={`inline-flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium ${tab === "messages" ? "bg-violet-700 text-white" : "text-slate-600 hover:bg-slate-100"}`}
             >
-              <MessageSquareText size={16} /> Messages
+              <MessageSquareText size={16} /> Inbox
             </button>
           )}
           {canManageNewsletter && (
@@ -186,7 +214,7 @@ export default function WebsiteCommunicationsRoute() {
         </div>
       )}
       {tab === "messages" && canManageMessages
-        ? <MessagesWorkspace onError={setError} />
+        ? <MessagesWorkspace onError={setError} availableInboxes={availableInboxes} />
         : tab === "newsletter" && canManageNewsletter
           ? <NewsletterWorkspace onError={setError} />
           : null}
@@ -194,7 +222,13 @@ export default function WebsiteCommunicationsRoute() {
   );
 }
 
-function MessagesWorkspace({ onError }: { onError: (message: string) => void }) {
+function MessagesWorkspace({
+  onError,
+  availableInboxes,
+}: {
+  onError: (message: string) => void;
+  availableInboxes: WebsiteInboxKey[];
+}) {
   const [items, setItems] = useState<WebsiteConversation[]>([]);
   const [selectedId, setSelectedId] = useState("");
   const [selected, setSelected] = useState<WebsiteConversation | null>(null);
@@ -203,6 +237,11 @@ function MessagesWorkspace({ onError }: { onError: (message: string) => void }) 
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(1);
   const [total, setTotal] = useState(0);
+  const [inboxFilter, setInboxFilter] = useState<WebsiteInboxKey | "all">("all");
+  const [inboxCounts, setInboxCounts] = useState<
+    Partial<Record<WebsiteInboxKey, { total: number; unread: number }>>
+  >({});
+  const [allUnreadCount, setAllUnreadCount] = useState(0);
   const [statusFilter, setStatusFilter] = useState("all");
   const [typeFilter, setTypeFilter] = useState("all");
   const [loading, setLoading] = useState(true);
@@ -210,11 +249,14 @@ function MessagesWorkspace({ onError }: { onError: (message: string) => void }) 
   const [composer, setComposer] = useState<"reply" | "note">("reply");
   const [messageText, setMessageText] = useState("");
   const [sending, setSending] = useState(false);
+  const [downloadingAttachment, setDownloadingAttachment] = useState("");
+  const unreadConversationIds = useRef(new Set<string>());
 
   useEffect(() => {
     let active = true;
     setLoading(true);
     listWebsiteConversations({
+      inbox: inboxFilter,
       page,
       limit: COMMUNICATIONS_PAGE_SIZE,
       search,
@@ -242,11 +284,26 @@ function MessagesWorkspace({ onError }: { onError: (message: string) => void }) 
       })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [onError, page, refresh, search, statusFilter, typeFilter]);
+  }, [inboxFilter, onError, page, refresh, search, statusFilter, typeFilter]);
 
   useEffect(() => {
     let active = true;
-    listMessageAssignees()
+    getWebsiteCommunicationSummary()
+      .then(({ messages }) => {
+        if (active) {
+          setInboxCounts(messages.inboxes);
+          setAllUnreadCount(messages.unread);
+        }
+      })
+      .catch((reason: unknown) => {
+        if (active) onError(errorText(reason, "Could not load inbox counts."));
+      });
+    return () => { active = false; };
+  }, [onError, refresh]);
+
+  useEffect(() => {
+    let active = true;
+    listMessageAssignees(selected?.inboxKey)
       .then(({ items: nextItems }) => {
         if (active) setAssignees(nextItems);
       })
@@ -254,7 +311,7 @@ function MessagesWorkspace({ onError }: { onError: (message: string) => void }) 
         if (active) onError(errorText(reason, "Could not load message assignees."));
       });
     return () => { active = false; };
-  }, [onError]);
+  }, [onError, selected?.inboxKey]);
 
   useEffect(() => {
     if (!selectedId) {
@@ -266,6 +323,19 @@ function MessagesWorkspace({ onError }: { onError: (message: string) => void }) 
       .then(({ conversation }) => {
         if (active) {
           setSelected(conversation);
+          if (unreadConversationIds.current.delete(selectedId)) {
+            setInboxCounts((current) => {
+              const inboxCount = current[conversation.inboxKey];
+              if (!inboxCount) return current;
+              return {
+                ...current,
+                [conversation.inboxKey]: {
+                  ...inboxCount,
+                  unread: Math.max(0, inboxCount.unread - 1),
+                },
+              };
+            });
+          }
           setItems((current) => current.map((item) =>
             recordId(item) === selectedId ? { ...item, unread: false } : item,
           ));
@@ -280,6 +350,17 @@ function MessagesWorkspace({ onError }: { onError: (message: string) => void }) 
   const openCount = useMemo(
     () => items.filter((item) => !["closed", "converted_to_order"].includes(item.status)).length,
     [items],
+  );
+  const inboxTabs: Array<{ key: WebsiteInboxKey | "all"; label: string; unread: number }> = [
+    { key: "all", label: "All inboxes", unread: allUnreadCount },
+    ...availableInboxes.map((inbox) => ({
+      key: inbox,
+      label: inbox === "info" ? "Info" : inbox === "orders" ? "Orders" : "Sales",
+      unread: inboxCounts[inbox]?.unread || 0,
+    })),
+  ];
+  const canReplyToSelected = Boolean(
+    selected && availableInboxes.includes(selected.inboxKey),
   );
 
   async function saveConversation(update: { status?: WebsiteConversationStatus; assignedTo?: string | null }) {
@@ -332,6 +413,43 @@ function MessagesWorkspace({ onError }: { onError: (message: string) => void }) 
     }
   }
 
+  async function openAttachment(messageId: string, attachmentId: string) {
+    if (!selected) return;
+    const popup = window.open("about:blank", "_blank");
+    const key = `${messageId}:${attachmentId}`;
+    setDownloadingAttachment(key);
+    try {
+      onError("");
+      const { url, attachmentStatus } = await getWebsiteConversationAttachmentDownload(
+        recordId(selected),
+        messageId,
+        attachmentId,
+      );
+      if (attachmentStatus === "available") {
+        setSelected((current) => current && ({
+          ...current,
+          messages: current.messages?.map((message) => ({
+            ...message,
+            attachments: message._id === messageId
+              ? message.attachments?.map((attachment) => (
+                attachment.providerAttachmentId === attachmentId
+                  ? { ...attachment, status: "available" as const }
+                  : attachment
+              ))
+              : message.attachments,
+          })),
+        }));
+      }
+      if (popup) popup.location.href = url;
+      else onError("Allow pop-ups to open the secure attachment.");
+    } catch (reason) {
+      popup?.close();
+      onError(errorText(reason, "Could not open the email attachment."));
+    } finally {
+      setDownloadingAttachment("");
+    }
+  }
+
   return (
     <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-4 py-3">
@@ -342,6 +460,30 @@ function MessagesWorkspace({ onError }: { onError: (message: string) => void }) 
         <button type="button" onClick={() => setRefresh((value) => value + 1)} className="inline-flex items-center gap-2 rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-700 hover:bg-slate-50">
           <RefreshCw size={15} /> Refresh
         </button>
+      </div>
+      <div className="flex gap-1 overflow-x-auto border-b border-slate-200 px-3 pt-2" role="tablist" aria-label="Filter by inbox">
+        {inboxTabs.map((item) => (
+          <button
+            type="button"
+            role="tab"
+            aria-selected={inboxFilter === item.key}
+            key={item.key}
+            onClick={() => {
+              setPage(1);
+              setInboxFilter(item.key);
+            }}
+            className={`inline-flex shrink-0 items-center gap-2 border-b-2 px-3 py-2.5 text-xs font-semibold ${
+              inboxFilter === item.key
+                ? "border-violet-700 text-violet-800"
+                : "border-transparent text-slate-500 hover:text-slate-800"
+            }`}
+          >
+            {item.label}
+            <span className={`rounded-full px-1.5 py-0.5 text-[10px] ${
+              inboxFilter === item.key ? "bg-violet-100 text-violet-800" : "bg-slate-100 text-slate-500"
+            }`}>{item.unread}</span>
+          </button>
+        ))}
       </div>
       <div className="grid min-h-[650px] lg:grid-cols-[290px_minmax(0,1fr)] xl:grid-cols-[310px_minmax(0,1fr)_250px]">
         <aside className="border-b border-slate-200 lg:border-b-0 lg:border-r">
@@ -376,7 +518,12 @@ function MessagesWorkspace({ onError }: { onError: (message: string) => void }) 
                 <button
                   type="button"
                   key={id}
-                  onClick={() => { setSelectedId(id); setComposer("reply"); setMessageText(""); }}
+                  onClick={() => {
+                    if (item.unread) unreadConversationIds.current.add(id);
+                    setSelectedId(id);
+                    setComposer("reply");
+                    setMessageText("");
+                  }}
                   className={`block w-full border-b border-slate-100 px-4 py-3 text-left hover:bg-slate-50 ${selectedId === id ? "bg-violet-50/70" : ""}`}
                 >
                   <span className="flex items-center justify-between gap-2">
@@ -384,7 +531,9 @@ function MessagesWorkspace({ onError }: { onError: (message: string) => void }) 
                     {item.unread && <span className="size-2 shrink-0 rounded-full bg-violet-600" aria-label="Unread" />}
                   </span>
                   <span className="mt-1 flex items-center justify-between gap-2 text-[11px] text-slate-500">
-                    <span className="truncate">{messageCategory(item.type)} · {item.reference}</span>
+                    <span className="truncate">
+                      {item.channel === "email" ? `${inboxLabel(item.inboxKey)} · Email` : "Website form"} · {messageCategory(item.type)}
+                    </span>
                     <span className="shrink-0">{displayDate(item.lastMessageAt)}</span>
                   </span>
                   <span className="mt-1 block truncate text-xs text-slate-600">{item.lastMessagePreview || item.subject}</span>
@@ -405,7 +554,7 @@ function MessagesWorkspace({ onError }: { onError: (message: string) => void }) 
               <header className="border-b border-slate-200 px-5 py-4">
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div className="min-w-0">
-                    <p className="text-xs font-semibold uppercase tracking-wide text-violet-700">{messageCategory(selected.type)} · {selected.reference}</p>
+                    <p className="text-xs font-semibold uppercase tracking-wide text-violet-700">{selected.channel === "email" ? `${inboxLabel(selected.inboxKey)} inbox` : "Website form"} · {messageCategory(selected.type)} · {selected.reference}</p>
                     <h3 className="mt-1 truncate text-lg font-semibold text-slate-950">{selected.subject || "Website message"}</h3>
                     <p className="text-sm text-slate-600">{selected.customerName || "Website customer"} · <a className="text-violet-700 underline" href={`mailto:${selected.customerEmail}`}>{selected.customerEmail}</a></p>
                   </div>
@@ -430,7 +579,47 @@ function MessagesWorkspace({ onError }: { onError: (message: string) => void }) 
                       <span className="font-semibold uppercase tracking-wide">{message.direction === "internal" ? "Internal note" : message.direction === "outbound" ? "Sent by bakery" : "Received"}</span>
                       <time dateTime={message.createdAt}>{displayDate(message.createdAt)}</time>
                     </header>
+                    {message.direction !== "internal" && (
+                      <p className="mb-2 break-all text-[11px] text-slate-500">
+                        From {message.from || "—"} to {message.to || "—"}
+                      </p>
+                    )}
                     <p className="whitespace-pre-wrap break-words text-sm leading-6 text-slate-800">{message.text}</p>
+                    {!!message.attachments?.length && (
+                      <div className="mt-3 space-y-1.5 border-t border-slate-200 pt-2">
+                        {message.attachments.map((attachment) => {
+                          const key = `${message._id}:${attachment.providerAttachmentId}`;
+                          const canDownload = ["available", "failed"].includes(attachment.status);
+                          return (
+                            <div key={attachment.providerAttachmentId} className="flex items-center justify-between gap-3 rounded-lg bg-slate-50 px-2.5 py-2 text-xs">
+                              <span className="flex min-w-0 items-center gap-2">
+                                <Paperclip size={14} className="shrink-0 text-slate-500" />
+                                <span className="min-w-0 truncate font-medium text-slate-700">{attachment.filename}</span>
+                                <span className="shrink-0 text-slate-400">{fileSizeLabel(attachment.sizeBytes)}</span>
+                              </span>
+                              {canDownload ? (
+                                <button
+                                  type="button"
+                                  disabled={downloadingAttachment === key}
+                                  onClick={() => void openAttachment(message._id, attachment.providerAttachmentId)}
+                                  className="inline-flex shrink-0 items-center gap-1 font-semibold text-violet-800 hover:underline disabled:opacity-50"
+                                >
+                                  <Download size={13} />
+                                  {downloadingAttachment === key
+                                    ? "Preparing…"
+                                    : attachment.status === "failed" ? "Retry" : "Download"}
+                                </button>
+                              ) : (
+                                <span className="shrink-0 text-slate-500">
+                                  {attachment.status === "too_large" ? "Over 10 MB" : attachment.status === "unsupported" ? "Unsupported type" : "Unavailable"}
+                                </span>
+                              )}
+                            </div>
+                          );
+                        })}
+                        <p className="text-[10px] text-slate-500">Attachments are untrusted email files. Download only if expected.</p>
+                      </div>
+                    )}
                     {message.direction === "outbound" && message.deliveryStatus === "failed" && (
                       <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">
                         <span>Email failed: {message.deliveryError || "Delivery was not confirmed."}</span>
@@ -443,15 +632,15 @@ function MessagesWorkspace({ onError }: { onError: (message: string) => void }) 
               <form className="border-t border-slate-200 bg-white p-4" onSubmit={submitMessage}>
                 <div className="mb-2 flex items-center justify-between gap-2">
                   <div className="flex rounded-lg bg-slate-100 p-1">
-                    <button type="button" onClick={() => setComposer("reply")} className={`rounded-md px-3 py-1.5 text-xs font-medium ${composer === "reply" ? "bg-white text-violet-800 shadow-sm" : "text-slate-600"}`}><Send size={13} className="mr-1 inline" />Email reply</button>
-                    <button type="button" onClick={() => setComposer("note")} className={`rounded-md px-3 py-1.5 text-xs font-medium ${composer === "note" ? "bg-white text-amber-800 shadow-sm" : "text-slate-600"}`}><StickyNote size={13} className="mr-1 inline" />Internal note</button>
+                    <button type="button" disabled={!canReplyToSelected} onClick={() => setComposer("reply")} className={`rounded-md px-3 py-1.5 text-xs font-medium ${composer === "reply" ? "bg-white text-violet-800 shadow-sm" : "text-slate-600"} disabled:cursor-not-allowed disabled:opacity-50`}><Send size={13} className="mr-1 inline" />Email reply</button>
+                    <button type="button" disabled={!canReplyToSelected} onClick={() => setComposer("note")} className={`rounded-md px-3 py-1.5 text-xs font-medium ${composer === "note" ? "bg-white text-amber-800 shadow-sm" : "text-slate-600"} disabled:cursor-not-allowed disabled:opacity-50`}><StickyNote size={13} className="mr-1 inline" />Internal note</button>
                   </div>
-                  <span className="text-[11px] text-slate-500">{composer === "reply" ? `From the ${selected.type === "custom_order" ? "orders" : selected.type === "sales" ? "sales" : "info"} inbox` : "Visible only to staff"}</span>
+                  <span className="text-[11px] text-slate-500">{composer === "reply" ? `From ${selected.recipientAddress || `${inboxLabel(selected.inboxKey).toLowerCase()} inbox`}` : "Visible only to staff"}</span>
                 </div>
                 <label className="sr-only" htmlFor="conversation-reply">{composer === "note" ? "Internal note" : "Email reply"}</label>
                 <textarea id="conversation-reply" required maxLength={20000} rows={4} value={messageText} onChange={(event) => setMessageText(event.target.value)} placeholder={composer === "note" ? "Add a private note for the team…" : "Write a thoughtful reply…"} className="w-full resize-y rounded-xl border border-slate-200 p-3 text-sm outline-none focus:border-violet-400 focus:ring-2 focus:ring-violet-100" />
                 <div className="mt-2 flex justify-end">
-                  <button disabled={sending || !messageText.trim()} className="inline-flex items-center gap-2 rounded-lg bg-violet-700 px-4 py-2 text-sm font-semibold text-white hover:bg-violet-800 disabled:cursor-not-allowed disabled:opacity-50">
+                  <button disabled={sending || !messageText.trim() || !canReplyToSelected} className="inline-flex items-center gap-2 rounded-lg bg-violet-700 px-4 py-2 text-sm font-semibold text-white hover:bg-violet-800 disabled:cursor-not-allowed disabled:opacity-50">
                     {sending ? "Saving…" : composer === "note" ? "Add note" : "Send reply"} <ArrowUpRight size={15} />
                   </button>
                 </div>

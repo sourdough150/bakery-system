@@ -4166,12 +4166,14 @@ export type WebsiteConversationStatus =
   | "quoted"
   | "converted_to_order"
   | "closed";
+export type WebsiteInboxKey = "info" | "orders" | "sales";
 export type WebsiteConversation = {
   id?: string;
   _id: string;
   reference: string;
   type: "contact" | "custom_order" | "sales";
   channel: "website_contact" | "website_custom_order" | "email";
+  inboxKey: WebsiteInboxKey;
   status: WebsiteConversationStatus;
   customerName: string;
   customerEmail: string;
@@ -4203,6 +4205,13 @@ export type WebsiteConversation = {
     deliveryError: string;
     sentAt?: string | null;
     createdAt: string;
+    attachments?: Array<{
+      providerAttachmentId: string;
+      filename: string;
+      mediaType: string;
+      sizeBytes: number;
+      status: "available" | "unsupported" | "too_large" | "failed";
+    }>;
   }>;
 };
 export type NewsletterSubscriber = {
@@ -4242,6 +4251,7 @@ export type NewsletterCampaign = {
   updatedAt: string;
 };
 export type CommunicationsListFilters = {
+  inbox?: WebsiteInboxKey | "all";
   page?: number;
   limit?: number;
   status?: string;
@@ -4261,12 +4271,18 @@ function communicationsQuery(filters: Record<string, string | number | boolean |
 
 export function getWebsiteCommunicationSummary() {
   return request<{
-    messages: { new: number; open: number; unread: number };
+    messages: {
+      new: number;
+      open: number;
+      unread: number;
+      inboxes: Partial<Record<WebsiteInboxKey, { total: number; unread: number }>>;
+    };
   }>("/website-communications/summary");
 }
 
 export function listWebsiteConversations(filters: CommunicationsListFilters = {}) {
   const query = communicationsQuery({
+    inbox: filters.inbox,
     page: filters.page,
     limit: filters.limit,
     status: filters.status,
@@ -4283,9 +4299,10 @@ export function listWebsiteConversations(filters: CommunicationsListFilters = {}
   }>(`/website-communications/messages${query}`);
 }
 
-export function listMessageAssignees() {
+export function listMessageAssignees(inbox?: WebsiteInboxKey) {
+  const query = communicationsQuery({ inbox });
   return request<{ items: Array<{ _id: string; name: string; email: string; roles: UserRole[] }> }>(
-    "/website-communications/messages/assignees",
+    `/website-communications/messages/assignees${query}`,
   );
 }
 
@@ -4323,6 +4340,20 @@ export function retryWebsiteConversationReply(id: string, messageId: string) {
   return request<{ conversation: WebsiteConversation }>(
     `/website-communications/messages/${encodeURIComponent(id)}/replies/${encodeURIComponent(messageId)}/retry`,
     { method: "POST", body: JSON.stringify({}) },
+  );
+}
+
+export function getWebsiteConversationAttachmentDownload(
+  conversationId: string,
+  messageId: string,
+  attachmentId: string,
+) {
+  return request<{
+    url: string;
+    expiresInSeconds: number;
+    attachmentStatus: "available";
+  }>(
+    `/website-communications/messages/${encodeURIComponent(conversationId)}/${encodeURIComponent(messageId)}/attachments/${encodeURIComponent(attachmentId)}/download`,
   );
 }
 

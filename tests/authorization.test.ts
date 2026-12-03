@@ -37,11 +37,11 @@ describe("role-based section access", () => {
 
   it("grants the communications workspace only to the approved operating roles", () => {
     for (const role of ["Admin", "General Manager", "Sales Manager", "Marketing Manager"] as const) {
-      expect(canAccessSection([role], "Website Communications")).toBe(true);
+      expect(canAccessSection([role], "Communications")).toBe(true);
     }
-    expect(canAccessSection(["Super Admin"], "Website Communications")).toBe(true);
-    expect(canAccessSection(["Accountant"], "Website Communications")).toBe(false);
-    expect(canAccessSection(["Production Manager"], "Website Communications")).toBe(false);
+    expect(canAccessSection(["Super Admin"], "Communications")).toBe(true);
+    expect(canAccessSection(["Accountant"], "Communications")).toBe(false);
+    expect(canAccessSection(["Production Manager"], "Communications")).toBe(false);
   });
 
   it("applies the settings role matrix to every settings page", () => {
