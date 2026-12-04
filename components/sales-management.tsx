@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ChevronDown, Download, Ellipsis, Eye, Plus, Printer, Search, X } from 'lucide-react'
 import { createId, exportCsv, formatDate, money, paidAmountForSale, paymentStateForSale, sum, type ErpState, type Sale, type SalePayment } from '@/lib/erp'
@@ -21,6 +21,7 @@ type Props = {
 }
 
 type DraftLine = { key: string; variantId: string; quantity: string; price: string; reason: string }
+type BakerySaleProduct = Awaited<ReturnType<typeof listBakeryOrderCatalog>>[number]
 type SalePaymentDraft = { amount: number; date: string; method: SalePayment['method']; txnID: string; note: string }
 type SalesPeriod = 'today' | 'week' | 'month'
 type BakeryStockTab = 'stocked' | 'low_stock' | 'out_of_stock'
@@ -282,6 +283,126 @@ function SaleReceipt({
   )
 }
 
+function ProductPicker({
+  products,
+  selectedProduct,
+  disabled,
+  onSelect,
+}: {
+  products: BakerySaleProduct[]
+  selectedProduct?: BakerySaleProduct
+  disabled: boolean
+  onSelect: (productId: string) => void
+}) {
+  const [search, setSearch] = useState('')
+  const [open, setOpen] = useState(false)
+  const [activeProductId, setActiveProductId] = useState('')
+  const pickerRef = useRef<HTMLDivElement>(null)
+  const pickerId = useId()
+  const filteredProducts = products.filter((product) =>
+    `${product.name} ${product.sku} ${product.familyName}`.toLowerCase().includes(search.trim().toLowerCase()),
+  )
+  const selectableProducts = filteredProducts.filter((product) => product.availableQuantity > 0)
+
+  useEffect(() => {
+    if (!open) return
+    const closeOnOutsideClick = (event: PointerEvent) => {
+      if (event.target instanceof Node && !pickerRef.current?.contains(event.target)) {
+        setOpen(false)
+        setSearch('')
+      }
+    }
+    document.addEventListener('pointerdown', closeOnOutsideClick)
+    return () => document.removeEventListener('pointerdown', closeOnOutsideClick)
+  }, [open])
+
+  const handleKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
+    const activeIndex = selectableProducts.findIndex((product) => product.id === activeProductId)
+    if (event.key === 'ArrowDown') {
+      event.preventDefault()
+      setOpen(true)
+      setActiveProductId(selectableProducts[Math.min(activeIndex + 1, selectableProducts.length - 1)]?.id ?? '')
+    } else if (event.key === 'ArrowUp') {
+      event.preventDefault()
+      setOpen(true)
+      setActiveProductId(selectableProducts[Math.max(activeIndex - 1, 0)]?.id ?? '')
+    } else if (event.key === 'Enter' && open) {
+      event.preventDefault()
+      const product = selectableProducts.find((item) => item.id === activeProductId)
+      if (product) {
+        onSelect(product.id)
+        setSearch('')
+        setOpen(false)
+      }
+    } else if (event.key === 'Escape' && open) {
+      event.preventDefault()
+      setOpen(false)
+      setSearch('')
+    }
+  }
+
+  return (
+    <div ref={pickerRef} className="relative mt-1.5">
+      <input
+        type="text"
+        role="combobox"
+        aria-label="Bakery product"
+        aria-autocomplete="list"
+        aria-expanded={open}
+        aria-controls={open ? `${pickerId}-options` : undefined}
+        aria-activedescendant={open && activeProductId ? `${pickerId}-option-${activeProductId}` : undefined}
+        autoComplete="off"
+        required
+        disabled={disabled}
+        placeholder="Search by product name or SKU"
+        value={open ? search : selectedProduct ? `${selectedProduct.name} · ${selectedProduct.sku}` : ''}
+        onFocus={() => {
+          setSearch('')
+          setOpen(true)
+          setActiveProductId(products.find((product) => product.availableQuantity > 0)?.id ?? '')
+        }}
+        onBlur={() => {
+          setOpen(false)
+          setSearch('')
+        }}
+        onChange={(event) => {
+          const value = event.target.value
+          const matchingProducts = products.filter((product) =>
+            `${product.name} ${product.sku} ${product.familyName}`.toLowerCase().includes(value.trim().toLowerCase()),
+          )
+          setSearch(value)
+          setOpen(true)
+          setActiveProductId(matchingProducts.find((product) => product.availableQuantity > 0)?.id ?? '')
+        }}
+        onKeyDown={handleKeyDown}
+        className="w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm font-normal text-slate-900 outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
+      />
+      {open && <div id={`${pickerId}-options`} role="listbox" aria-label="Bakery product options" className="absolute left-0 right-0 top-full z-30 mt-1 max-h-56 overflow-y-auto rounded-lg border border-slate-200 bg-white p-1 shadow-lg">
+        {filteredProducts.map((product) => {
+          const available = product.availableQuantity > 0
+          return <div
+            key={product.id}
+            id={`${pickerId}-option-${product.id}`}
+            role="option"
+            aria-selected={activeProductId === product.id}
+            aria-disabled={!available}
+            onMouseDown={(event) => event.preventDefault()}
+            onMouseEnter={() => { if (available) setActiveProductId(product.id) }}
+            onClick={() => {
+              if (!available) return
+              onSelect(product.id)
+              setSearch('')
+              setOpen(false)
+            }}
+            className={`rounded-md px-3 py-2.5 text-xs font-medium ${available ? 'cursor-pointer' : 'cursor-not-allowed text-slate-400'} ${activeProductId === product.id ? 'bg-slate-100 text-slate-900' : available ? 'text-slate-600 hover:bg-slate-50' : ''}`}
+          >{product.name} · {product.sku} · {money(product.price)}/{product.saleUnit} · {available ? `${product.availableQuantity} ${product.saleUnit} available` : 'Out of stock'}</div>
+        })}
+        {filteredProducts.length === 0 && <p role="status" className="px-3 py-2.5 text-xs font-normal text-slate-400">No matching bakery products.</p>}
+      </div>}
+    </div>
+  )
+}
+
 function SaleForm({
   customers,
   customersAvailable,
@@ -539,13 +660,12 @@ function SaleForm({
               const overridden = Boolean(product && Number(line.price) !== catalogPrice)
               return <div key={line.key} className="grid items-end gap-3 rounded-lg border border-slate-200 p-3 sm:grid-cols-[minmax(0,1fr)_90px_145px_36px]">
                 <label className="text-xs font-semibold text-slate-600">Bakery product
-                  <select required value={line.variantId} disabled={salePending} onChange={(event) => changeProduct(line.key, event.target.value)} className="mt-1.5 w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm">
-                    <option value="">Choose bakery product</option>
-                    {activeProducts.map((item) => {
-                      const available = availableQuantityFor(item.id)
-                      return <option key={item.id} value={item.id} disabled={available === 0}>{item.name} · {item.sku} · {money(item.price)}/{item.saleUnit} · {available > 0 ? `${available} ${item.saleUnit} available` : 'Out of stock'}</option>
-                    })}
-                  </select>
+                  <ProductPicker
+                    products={activeProducts}
+                    selectedProduct={product}
+                    disabled={salePending}
+                    onSelect={(variantId) => changeProduct(line.key, variantId)}
+                  />
                   {product && <span className="mt-1 block text-[10px] font-normal text-slate-400">SKU {product.sku} · Available: {availableQuantity.toLocaleString()} {product.saleUnit}</span>}
                 </label>
                 <label className="text-xs font-semibold text-slate-600">Quantity ({product?.saleUnit || 'unit'})<input required type="number" min="1" max={Math.max(1, availableQuantity - otherRequestedQuantity)} step="1" value={line.quantity} disabled={salePending || !product || availableQuantity === 0} onChange={(event) => changeTermTotal(lines.map((item) => item.key === line.key ? { ...item, quantity: event.target.value } : item))} className="mt-1.5 w-full rounded-lg border border-slate-200 px-2 py-2.5 text-sm disabled:bg-slate-50" /></label>

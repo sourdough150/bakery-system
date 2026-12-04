@@ -167,15 +167,19 @@ describe('sales stock guard', () => {
   })
 
   it('blocks quantities above available stock and enables a valid quantity', async () => {
-    salesApi.listBakeryOrderCatalog.mockResolvedValue([{ ...product, availableQuantity: 2 }])
+    salesApi.listBakeryOrderCatalog.mockResolvedValue([
+      { ...product, availableQuantity: 2 },
+      { ...product, id: 'product-2', sku: 'RYE-LOAF', name: 'Rye loaf', availableQuantity: 4 },
+    ])
     renderSales()
     fireEvent.click(screen.getByRole('button', { name: /add sale/i }))
     const dialog = await screen.findByRole('dialog', { name: 'Record sale' })
-    await screen.findByRole('option', { name: /Sourdough loaf/ })
-    const productSelect = dialog.querySelector('select')
-    expect(productSelect).not.toBeNull()
-    fireEvent.change(productSelect!, { target: { value: 'product-1' } })
-    expect((productSelect as HTMLSelectElement).value).toBe('product-1')
+    const productPicker = screen.getByRole('combobox', { name: 'Bakery product' })
+    fireEvent.focus(productPicker)
+    fireEvent.change(productPicker, { target: { value: 'SD-LOAF' } })
+    expect(await screen.findByRole('option', { name: /Sourdough loaf · SD-LOAF/ })).toBeTruthy()
+    expect(screen.queryByRole('option', { name: /Rye loaf/ })).toBeNull()
+    fireEvent.click(screen.getByRole('option', { name: /Sourdough loaf · SD-LOAF/ }))
     expect(dialog.textContent).toContain('SKU SD-LOAF · Available: 2 loaf')
     expect(dialog.textContent).not.toContain('Sales bonus')
     expect(screen.getByLabelText('Quantity (loaf)')).toBeTruthy()
