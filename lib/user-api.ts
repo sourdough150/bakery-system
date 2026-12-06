@@ -1283,6 +1283,9 @@ type ApiSale = {
   total: number;
   paidAmount: number;
   paymentTerms: Sale["paymentTerms"];
+  fulfilmentMethod?: Sale["fulfilmentMethod"];
+  deliveryFee?: number;
+  deliveryAddress?: string;
   dueDate?: string;
   payments?: ApiPayment[];
   createdAt: string;
@@ -1328,6 +1331,9 @@ function normalizeSale(sale: ApiSale): { sale: Sale; payments: SalePayment[] } {
       txnID: lastPayment?.txnID || undefined,
       paymentTerms: sale.paymentTerms,
       dueDate: sale.dueDate,
+      fulfilmentMethod: sale.fulfilmentMethod,
+      deliveryFee: sale.deliveryFee,
+      deliveryAddress: sale.deliveryAddress || undefined,
       lines,
       customerSnapshot: sale.customer,
       companySnapshot: sale.company,
@@ -1350,6 +1356,9 @@ export type CreateSaleInput = {
     pricePerPack?: number;
     overrideReason?: string;
   }>;
+  fulfilmentMethod: NonNullable<Sale["fulfilmentMethod"]>;
+  deliveryFee: number;
+  deliveryAddress?: string;
   paymentTerms: NonNullable<Sale["paymentTerms"]>;
   dueDate?: string;
   initialPaymentAmount: number;
@@ -1416,6 +1425,9 @@ export async function recordSalePayment(
     | "initialPaymentAmount"
     | "initialPaymentMethod"
     | "initialPaymentTxnID"
+    | "fulfilmentMethod"
+    | "deliveryFee"
+    | "deliveryAddress"
   > & {
     amount: number;
     date: string;

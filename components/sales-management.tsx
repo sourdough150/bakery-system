@@ -76,16 +76,22 @@ function SaleReceipt({
   }
   const buyer = sale.customerSnapshot ?? { name: sale.customer }
   const payments = sale.payments ?? []
+  const deliveryFee = sale.deliveryFee ?? 0
+  const subtotal = sale.lines?.length
+    ? sum(sale.lines.map((line) => line.lineTotal))
+    : Math.max(0, sale.total - deliveryFee)
   const lines = sale.lines?.length ? sale.lines : [{
     productCode: '',
     productName: sale.product,
     saleUnit: 'unit',
     packs: sale.quantity,
     quantityPieces: sale.quantity,
-    catalogPricePerPack: sale.total / Math.max(1, sale.quantity),
-    pricePerPack: sale.total / Math.max(1, sale.quantity),
-    lineTotal: sale.total,
+    catalogPricePerPack: subtotal / Math.max(1, sale.quantity),
+    pricePerPack: subtotal / Math.max(1, sale.quantity),
+    lineTotal: subtotal,
   }]
+  const showDeliveryFee = sale.fulfilmentMethod === 'Delivery' || deliveryFee > 0
+  const fulfilmentLabel = sale.fulfilmentMethod || 'Not recorded'
 
   const downloadPdf = async () => {
     setDownloading(true)
@@ -164,6 +170,28 @@ function SaleReceipt({
       }
       pdf.line(14, y, 196, y)
       y += 8
+      const summaryHeight = 36 + (sale.deliveryAddress ? Math.ceil(sale.deliveryAddress.length / 90) * 5 : 0) + payments.length * 5
+      if (y + summaryHeight > 275) {
+        pdf.addPage()
+        y = 18
+        pdf.setFont('helvetica', 'bold')
+        pdf.text(`Receipt ${sale.receiptNumber || sale.reference} (continued)`, 14, y)
+        y += 9
+      }
+      pdf.setFont('helvetica', 'normal')
+      pdf.text(`Fulfilment: ${fulfilmentLabel}`, 14, y)
+      y += 6
+      if (sale.deliveryAddress) {
+        const addressLines = pdf.splitTextToSize(`Delivery address: ${sale.deliveryAddress}`, 180) as string[]
+        pdf.text(addressLines, 14, y)
+        y += Math.max(6, addressLines.length * 5)
+      }
+      pdf.text(`Subtotal: ${money(subtotal)}`, 14, y)
+      y += 6
+      if (showDeliveryFee) {
+        pdf.text(`Delivery fee: ${money(deliveryFee)}`, 14, y)
+        y += 6
+      }
       pdf.setFont('helvetica', 'bold')
       pdf.text('Total', 158, y, { align: 'right' })
       pdf.text(money(sale.total), 196, y, { align: 'right' })
@@ -232,6 +260,8 @@ function SaleReceipt({
           <div className="mb-5 grid gap-3 sm:grid-cols-2">
             <div><div className="text-[10px] uppercase text-slate-400">Customer</div><div className="mt-1 text-sm font-semibold">{buyer.name}</div></div>
             {buyer.phone && <div><div className="text-[10px] uppercase text-slate-400">Phone</div><div className="mt-1 text-sm">{buyer.phone}</div></div>}
+            <div><div className="text-[10px] uppercase text-slate-400">Fulfilment</div><div className="mt-1 text-sm">{fulfilmentLabel}</div></div>
+            {sale.deliveryAddress && <div className="sm:col-span-2"><div className="text-[10px] uppercase text-slate-400">Delivery address</div><div className="mt-1 text-sm">{sale.deliveryAddress}</div></div>}
           </div>
           <div className="overflow-x-auto">
             <table className="w-full min-w-[500px] text-left text-xs">
@@ -240,6 +270,8 @@ function SaleReceipt({
             </table>
           </div>
           <div className="mt-4 ml-auto max-w-xs space-y-2 text-xs">
+            <div className="flex justify-between"><span>Subtotal</span><span>{money(subtotal)}</span></div>
+            {showDeliveryFee && <div className="flex justify-between"><span>Delivery fee</span><span>{money(deliveryFee)}</span></div>}
             <div className="flex justify-between border-t border-slate-200 pt-3 font-bold"><span>Total</span><span>{money(sale.total)}</span></div>
             <div className="flex justify-between"><span>Paid</span><span>{money(sale.paidAmount ?? sum(payments.map((payment) => payment.amount)))}</span></div>
             <div className="flex justify-between font-semibold"><span>Balance</span><span>{money(Math.max(0, sale.total - (sale.paidAmount ?? sum(payments.map((payment) => payment.amount)))))}</span></div>
@@ -265,9 +297,13 @@ function SaleReceipt({
           <div className="receipt-line"><span>Date</span><strong>{formatDate(sale.date)}</strong></div>
           <div className="receipt-line"><span>Customer</span><strong>{buyer.name}</strong></div>
           {buyer.phone && <div className="receipt-line"><span>Phone</span><strong>{buyer.phone}</strong></div>}
+          <div className="receipt-line"><span>Fulfilment</span><strong>{fulfilmentLabel}</strong></div>
+          {sale.deliveryAddress && <div className="receipt-line"><span>Delivery address</span><strong>{sale.deliveryAddress}</strong></div>}
           <div className="receipt-divider" />
           {lines.map((line, index) => <div key={`${line.variantId || line.productCode}-${index}`} className="receipt-line"><span>{line.productName} · {line.packs} {line.saleUnit || 'unit'} × {money(line.pricePerPack)}</span><strong>{money(line.lineTotal)}</strong></div>)}
           <div className="receipt-divider" />
+          <div className="receipt-line"><span>Subtotal</span><strong>{money(subtotal)}</strong></div>
+          {showDeliveryFee && <div className="receipt-line"><span>Delivery fee</span><strong>{money(deliveryFee)}</strong></div>}
           <div className="receipt-total"><span>Total</span><strong>{money(sale.total)}</strong></div>
           <div className="receipt-line"><span>Paid</span><strong>{money(sale.paidAmount ?? sum(payments.map((payment) => payment.amount)))}</strong></div>
           <div className="receipt-line"><span>Balance</span><strong>{money(Math.max(0, sale.total - (sale.paidAmount ?? sum(payments.map((payment) => payment.amount)))))}</strong></div>
@@ -425,6 +461,9 @@ function SaleForm({
   const [guestName, setGuestName] = useState('Walk-in customer')
   const [guestPhone, setGuestPhone] = useState('')
   const [guestEmail, setGuestEmail] = useState('')
+  const [fulfilmentMethod, setFulfilmentMethod] = useState<'Delivery' | 'Pickup'>('Pickup')
+  const [deliveryFee, setDeliveryFee] = useState('8000')
+  const [deliveryAddress, setDeliveryAddress] = useState('')
   const [terms, setTerms] = useState<'Paid now' | 'Same-day' | 'Credit'>('Same-day')
   const [dueDate, setDueDate] = useState('')
   const [method, setMethod] = useState<SalePayment['method']>('Cash')
@@ -463,7 +502,9 @@ function SaleForm({
     customer.name.toLowerCase().includes(customerSearch.trim().toLowerCase()),
   )
   const canOverridePrice = user.roles.some((role) => ['Sales Manager', 'General Manager', 'Super Admin'].includes(role))
-  const total = lines.reduce((sumLines, line) => sumLines + (Number(line.quantity) || 0) * Number(line.price || 0), 0)
+  const subtotal = lines.reduce((sumLines, line) => sumLines + (Number(line.quantity) || 0) * Number(line.price || 0), 0)
+  const appliedDeliveryFee = fulfilmentMethod === 'Delivery' ? Number(deliveryFee) || 0 : 0
+  const total = subtotal + appliedDeliveryFee
   const todayValue = today()
 
   useEffect(() => {
@@ -490,6 +531,10 @@ function SaleForm({
 
   const selectCustomer = (id: string) => {
     setCustomerId(id)
+    const customer = customers.find((item) => item.id === id)
+    setDeliveryAddress(customer
+      ? [customer.district, customer.region, customer.country].filter(Boolean).join(', ')
+      : '')
     setCustomerSearch('')
     setCustomerMenuOpen(false)
     setActiveCustomerOption(0)
@@ -530,7 +575,20 @@ function SaleForm({
   const changeTermTotal = (nextLines: DraftLine[]) => {
     setLines(nextLines)
     if (terms === 'Paid now' || guest) {
-      setPaymentAmount(nextLines.reduce((value, line) => value + (Number(line.quantity) || 0) * Number(line.price || 0), 0))
+      const nextSubtotal = nextLines.reduce((value, line) => value + (Number(line.quantity) || 0) * Number(line.price || 0), 0)
+      setPaymentAmount(nextSubtotal + appliedDeliveryFee)
+    }
+  }
+  const changeFulfilmentMethod = (value: 'Delivery' | 'Pickup') => {
+    setFulfilmentMethod(value)
+    if (terms === 'Paid now' || guest) {
+      setPaymentAmount(subtotal + (value === 'Delivery' ? Number(deliveryFee) || 0 : 0))
+    }
+  }
+  const changeDeliveryFee = (value: string) => {
+    setDeliveryFee(value)
+    if (terms === 'Paid now' || guest) {
+      setPaymentAmount(subtotal + (fulfilmentMethod === 'Delivery' ? Number(value) || 0 : 0))
     }
   }
   const submit = async (event: FormEvent<HTMLFormElement>) => {
@@ -558,16 +616,24 @@ function SaleForm({
           ...(selectedPrice !== catalogPrice ? { pricePerPack: selectedPrice, overrideReason: line.reason.trim() } : {}),
         }
       })
+      const deliveryFeeToSubmit = fulfilmentMethod === 'Delivery' ? Number(deliveryFee) : 0
+      if (!Number.isSafeInteger(deliveryFeeToSubmit) || deliveryFeeToSubmit < 0) {
+        throw new Error('Enter a non-negative whole-UGX delivery fee.')
+      }
+      const totalToSubmit = subtotal + deliveryFeeToSubmit
       const termsToSubmit = guest ? 'Paid now' : terms
-      const amountToSubmit = guest || termsToSubmit === 'Paid now' ? total : paymentAmount
+      const amountToSubmit = guest || termsToSubmit === 'Paid now' ? totalToSubmit : paymentAmount
       if (termsToSubmit === 'Credit' && !dueDate) throw new Error('Select a due date for a credit sale.')
-      if (amountToSubmit > total) throw new Error('Initial payment cannot exceed the sale total.')
-      if (amountToSubmit < total && !savedCustomer) throw new Error('One-time customer sales must be paid in full at the time of sale.')
+      if (amountToSubmit > totalToSubmit) throw new Error('Initial payment cannot exceed the sale total.')
+      if (amountToSubmit < totalToSubmit && !savedCustomer) throw new Error('One-time customer sales must be paid in full at the time of sale.')
       setSalePending(true)
       return await onSubmit({
         customerId: savedCustomer?.id,
         guest: savedCustomer ? undefined : { name: guestName.trim() || 'Walk-in customer', phone: guestPhone.trim(), email: guestEmail.trim() },
         lines: saleLines,
+        fulfilmentMethod,
+        deliveryFee: deliveryFeeToSubmit,
+        deliveryAddress: fulfilmentMethod === 'Delivery' ? deliveryAddress.trim() || undefined : undefined,
         paymentTerms: termsToSubmit,
         dueDate: termsToSubmit === 'Credit' ? dueDate : undefined,
         initialPaymentAmount: amountToSubmit,
@@ -676,7 +742,27 @@ function SaleForm({
                 <div className="text-right text-xs text-slate-500 sm:col-span-4">Line total: <strong className="text-slate-800">{money((Number(line.quantity) || 0) * Number(line.price || 0))}</strong></div>
               </div>
             })}</div>
-            <div className="mt-3 flex justify-end border-t border-slate-100 pt-3 text-sm font-bold">Sale total: <span className="ml-2 text-primary">{money(total)}</span></div>
+            <div className="mt-3 ml-auto max-w-xs space-y-1 border-t border-slate-100 pt-3 text-right text-xs">
+              <div className="flex justify-between text-slate-500"><span>Products subtotal</span><span>{money(subtotal)}</span></div>
+              {fulfilmentMethod === 'Delivery' && <div className="flex justify-between text-slate-500"><span>Delivery fee</span><span>{money(appliedDeliveryFee)}</span></div>}
+              <div className="flex justify-between pt-1 text-sm font-bold"><span>Total</span><span className="text-primary">{money(total)}</span></div>
+            </div>
+          </section>
+
+          <section className="rounded-xl border border-slate-200 p-4">
+            <div className="mb-3"><h3 className="text-xs font-bold uppercase tracking-wide text-slate-400">Fulfilment</h3><p className="mt-1 text-xs text-slate-500">Choose how the customer will receive this sale.</p></div>
+            <div role="group" aria-label="Fulfilment method" className="grid gap-2 sm:grid-cols-2">
+              {(['Pickup', 'Delivery'] as const).map((value) => (
+                <label key={value} className={`flex cursor-pointer items-start gap-3 rounded-lg border p-3 text-sm ${fulfilmentMethod === value ? 'border-primary bg-primary/5' : 'border-slate-200'}`}>
+                  <input type="radio" name="sale-fulfilment-method" value={value} checked={fulfilmentMethod === value} disabled={salePending} onChange={() => changeFulfilmentMethod(value)} className="mt-0.5 accent-primary" />
+                  <span><span className="block font-semibold text-slate-800">{value}</span><span className="mt-0.5 block text-xs font-normal text-slate-500">{value === 'Pickup' ? 'Customer collects; no delivery fee.' : 'Add a delivery fee and optional destination.'}</span></span>
+                </label>
+              ))}
+            </div>
+            {fulfilmentMethod === 'Delivery' && <div className="mt-3 grid gap-3 sm:grid-cols-2">
+              <label className="text-xs font-semibold text-slate-600">Delivery fee (UGX)<input required type="number" min="0" step="1" value={deliveryFee} disabled={salePending} onChange={(event) => changeDeliveryFee(event.target.value)} className="mt-1.5 w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm" /><span className="mt-1 block text-[10px] font-normal text-slate-400">Default UGX 8,000; enter 0 if waived.</span></label>
+              <label className="text-xs font-semibold text-slate-600">Delivery address / location <span className="font-normal text-slate-400">Optional</span><textarea value={deliveryAddress} disabled={salePending} maxLength={500} rows={2} placeholder="Street, area, district, or landmark" onChange={(event) => setDeliveryAddress(event.target.value)} className="mt-1.5 w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm" /><span className="mt-1 block text-[10px] font-normal text-slate-400">Prefilled with the saved customer's district/region when available; edit for this delivery.</span></label>
+            </div>}
           </section>
 
           <section className="grid gap-3 sm:grid-cols-2">

@@ -35,13 +35,16 @@ const saleResponse = {
     pricePerPack: 12000,
     lineTotal: 24000,
   }],
-  total: 24000,
-  paidAmount: 24000,
+  total: 32000,
+  fulfilmentMethod: 'Delivery' as const,
+  deliveryFee: 8000,
+  deliveryAddress: 'Main Street, Central',
+  paidAmount: 32000,
   paymentTerms: 'Paid now' as const,
   payments: [{
     id: 'PAY-1',
     saleId: 'SERVER-SALE',
-    amount: 24000,
+    amount: 32000,
     date: '2026-10-23',
     method: 'Cash' as const,
     createdAt: '2026-10-23T10:00:00.000Z',
@@ -56,8 +59,11 @@ describe('sales API client', () => {
     const input = {
       customerId: 'C-100',
       lines: [{ variantId: saleResponse.lines[0].variantId, packs: 2 }],
+      fulfilmentMethod: 'Delivery' as const,
+      deliveryFee: 8000,
+      deliveryAddress: 'Main Street, Central',
       paymentTerms: 'Paid now' as const,
-      initialPaymentAmount: 24000,
+      initialPaymentAmount: 32000,
       initialPaymentMethod: 'Cash' as const,
       idempotencyKey: 'SALE-RETRY-1',
     }
@@ -66,9 +72,17 @@ describe('sales API client', () => {
     expect(result.sale.receiptNumber).toBe('SAL-2026-000001')
     expect(result.sale.createdByName).toBe('Sales Clerk')
     expect(result.sale.lines).toHaveLength(1)
-    expect(result.payments[0].amount).toBe(24000)
+    expect(result.sale.fulfilmentMethod).toBe('Delivery')
+    expect(result.sale.deliveryFee).toBe(8000)
+    expect(result.sale.deliveryAddress).toBe('Main Street, Central')
+    expect(result.payments[0].amount).toBe(32000)
     const [, init] = fetchMock.mock.calls[0] as [string, RequestInit]
     expect(JSON.parse(String(init.body)).idempotencyKey).toBe('SALE-RETRY-1')
+    expect(JSON.parse(String(init.body))).toMatchObject({
+      fulfilmentMethod: 'Delivery',
+      deliveryFee: 8000,
+      deliveryAddress: 'Main Street, Central',
+    })
     expect(JSON.parse(String(init.body)).lines).toEqual([{ variantId: saleResponse.lines[0].variantId, packs: 2 }])
 
     const missingReceipt = vi.fn().mockResolvedValue(jsonResponse({

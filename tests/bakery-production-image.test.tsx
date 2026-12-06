@@ -12,6 +12,7 @@ const imageApi = vi.hoisted(() => ({
   listProductionMaterials: vi.fn(),
   receiveBakeryFinishedStockLot: vi.fn(),
   reserveBakeryFinishedStockReceiptReference: vi.fn(),
+  writeOffFinishedStockLot: vi.fn(),
   uploadBakeryProductImage: vi.fn(),
   updateBakeryProductFamily: vi.fn(),
   updateBakeryProductVariant: vi.fn(),
@@ -38,7 +39,7 @@ vi.mock('@/lib/user-api', () => ({
   updateBakeryProductFamily: imageApi.updateBakeryProductFamily,
   updateBakeryProductVariant: imageApi.updateBakeryProductVariant,
   uploadBakeryProductImage: imageApi.uploadBakeryProductImage,
-  writeOffFinishedStockLot: vi.fn(),
+  writeOffFinishedStockLot: imageApi.writeOffFinishedStockLot,
 }))
 
 const family: BakeryProductFamily = {
@@ -107,6 +108,10 @@ describe('bakery product profile image', () => {
     imageApi.listFinishedStockLotMovements.mockResolvedValue({ movements: [] })
     imageApi.receiveBakeryFinishedStockLot.mockResolvedValue({
       lot: { reference: 'RECEIPT-001' },
+      replayed: false,
+    })
+    imageApi.writeOffFinishedStockLot.mockResolvedValue({
+      lot: { reference: 'LOT-001', remainingQuantity: 0, saleUnit: 'loaf' },
       replayed: false,
     })
     imageApi.reserveBakeryFinishedStockReceiptReference
@@ -398,39 +403,114 @@ describe('bakery product profile image', () => {
         active: true,
       }],
     }
-    imageApi.listBakeryProductFamilies.mockResolvedValue({ families: [familyWithVariant] })
+    const secondFamily: BakeryProductFamily = {
+      ...familyWithVariant,
+      id: '507f1f77bcf86cd799439014',
+      code: 'RYE',
+      name: 'Rye loaf',
+      variants: [{
+        ...familyWithVariant.variants[0],
+        id: '507f1f77bcf86cd799439015',
+        familyId: '507f1f77bcf86cd799439014',
+        sku: 'RYE-LOAF',
+        name: 'Rye loaf',
+      }],
+    }
+    imageApi.listBakeryProductFamilies.mockResolvedValue({ families: [familyWithVariant, secondFamily] })
 
     const { client } = renderBakeryProduction({ canManageInventory: true })
     const inventoryQueryKey = ['dashboard-finished-inventory', ['General Manager']]
     client.setQueryData(inventoryQueryKey, { stockValue: 0 })
     await openView('Finished stock')
+    expect(screen.getByRole('tab', { name: 'Movements' }).getAttribute('aria-selected')).toBe('true')
+    expect(screen.getByText('Current stock by SKU')).toBeTruthy()
     const receiptForm = (await screen.findByRole('heading', { name: 'Receive bakery finished stock' })).closest('form')
     if (!receiptForm) throw new Error('Manual receipt form was not rendered.')
     await waitFor(() => expect((within(receiptForm).getByLabelText('Receipt reference') as HTMLInputElement).value).toBe('FSR-2026-000001'))
-    fireEvent.change(within(receiptForm).getByLabelText('Product family'), { target: { value: family.id } })
-    fireEvent.change(within(receiptForm).getByLabelText('Sellable SKU'), { target: { value: familyWithVariant.variants[0].id } })
+    const familyPicker = within(receiptForm).getByRole('combobox', { name: 'Product family' })
+    fireEvent.focus(familyPicker)
+    fireEvent.change(familyPicker, { target: { value: 'RYE' } })
+    await within(receiptForm).findByRole('option', { name: 'Rye loaf · RYE' })
+    fireEvent.keyDown(familyPicker, { key: 'ArrowDown' })
+    fireEvent.keyDown(familyPicker, { key: 'Enter' })
+    const skuPicker = within(receiptForm).getByLabelText('Sellable SKU') as HTMLSelectElement
+    expect(skuPicker.value).toBe('')
+    fireEvent.change(skuPicker, { target: { value: secondFamily.variants[0].id } })
     fireEvent.change(within(receiptForm).getByLabelText('Quantity'), { target: { value: '12' } })
     fireEvent.change(within(receiptForm).getByLabelText('Production date'), { target: { value: '2026-01-10' } })
     fireEvent.change(within(receiptForm).getByLabelText('Receipt date'), { target: { value: '2026-02-01' } })
     fireEvent.change(within(receiptForm).getByLabelText('Expiry / best-before date'), { target: { value: '2099-01-12' } })
     fireEvent.change(within(receiptForm).getByLabelText('Receipt reference'), { target: { value: 'RECEIPT-001' } })
-    fireEvent.change(within(receiptForm).getByLabelText('Reason'), { target: { value: 'Supplier return accepted' } })
+    const reason = within(receiptForm).getByLabelText('Reason') as HTMLSelectElement
+    expect(reason.value).toBe('Stock In')
+    expect(Array.from(reason.options).map((option) => option.value)).toEqual(['Stock In', 'Return', 'Others'])
+    fireEvent.change(reason, { target: { value: 'Return' } })
     fireEvent.click(within(receiptForm).getByRole('button', { name: 'Post manual receipt' }))
 
     await waitFor(() => expect(imageApi.receiveBakeryFinishedStockLot.mock.calls[0]?.[0]).toEqual(expect.objectContaining({
-      familyId: family.id,
-      variantId: familyWithVariant.variants[0].id,
+      familyId: secondFamily.id,
+      variantId: secondFamily.variants[0].id,
       quantity: 12,
       productionDate: '2026-01-10',
       receiptDate: '2026-02-01',
       expiryDate: '2099-01-12',
       reference: 'RECEIPT-001',
-      reason: 'Supplier return accepted',
+      reason: 'Return',
       idempotencyKey: expect.stringMatching(/^BAKERY-RECEIPT/),
     })))
     await waitFor(() => expect(client.getQueryState(inventoryQueryKey)?.isInvalidated).toBe(true))
     await waitFor(() => expect((within(receiptForm).getByLabelText('Receipt reference') as HTMLInputElement).value).toBe('FSR-2026-000002'))
     expect(imageApi.reserveBakeryFinishedStockReceiptReference).toHaveBeenCalledTimes(2)
+  })
+
+  it('separates movement and write-off management into accessible tabs', async () => {
+    const lot = {
+      id: 'lot-1',
+      reference: 'LOT-001',
+      sku: 'SOUR-LOAF',
+      productName: 'Sourdough loaf',
+      saleUnit: 'loaf',
+      location: 'Main Warehouse',
+      productionDate: '2026-01-10',
+      expiryDate: '2099-01-12',
+      dateLabelType: 'best_before',
+      producedQuantity: 10,
+      remainingQuantity: 8,
+      reservedQuantity: 2,
+      status: 'active',
+      sourceType: 'manual_receipt',
+    }
+    imageApi.listFinishedStockLots.mockResolvedValue({ lots: [lot] })
+    imageApi.listFinishedStockLotMovements.mockResolvedValue({
+      movements: [{
+        id: 'movement-1',
+        date: '2026-02-01',
+        lotReference: lot.reference,
+        sku: lot.sku,
+        productName: lot.productName,
+        type: 'Manual receipt',
+        direction: 'in',
+        quantity: 10,
+        saleUnit: lot.saleUnit,
+        reason: 'Stock In',
+      }],
+    })
+
+    renderBakeryProduction({ canManageInventory: true })
+    await openView('Finished stock')
+    expect(screen.getByRole('heading', { name: 'Movement history' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('tab', { name: 'Write-offs' }))
+
+    expect(screen.getByRole('heading', { name: 'Manage write-offs' })).toBeTruthy()
+    expect(screen.getByRole('heading', { name: 'Write-off history' })).toBeTruthy()
+    fireEvent.change(screen.getByLabelText('Write-off quantity for LOT-001'), { target: { value: '2' } })
+    fireEvent.change(screen.getByLabelText('Write-off reason for LOT-001'), { target: { value: 'Damaged' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Write off' }))
+
+    await waitFor(() => expect(imageApi.writeOffFinishedStockLot).toHaveBeenCalledWith(
+      'lot-1',
+      expect.objectContaining({ quantity: 2, reason: 'Damaged' }),
+    ))
   })
 
   it('shows the tabbed overview by default with one active panel', async () => {

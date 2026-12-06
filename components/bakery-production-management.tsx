@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useRef, useState, useSyncExternalStore, type ChangeEvent, type FormEvent } from 'react'
+import { useEffect, useId, useRef, useState, useSyncExternalStore, type ChangeEvent, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowLeft, ImagePlus, PackageCheck, Plus, RefreshCw, Search, Trash2, Upload, X } from 'lucide-react'
 import { createId } from '@/lib/erp'
@@ -42,6 +42,12 @@ const today = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Kampala
 const errorMessage = (error: unknown) => error instanceof Error ? error.message : 'The bakery request could not be completed.'
 const productionViews = ['overview', 'products', 'recipes', 'batches', 'stock'] as const
 type ProductionView = typeof productionViews[number]
+const stockTabs = ['movements', 'write-offs'] as const
+type StockTab = typeof stockTabs[number]
+const stockTabLabels: Record<StockTab, string> = {
+  movements: 'Movements',
+  'write-offs': 'Write-offs',
+}
 const productionViewLabels: Record<ProductionView, string> = {
   overview: 'Overview',
   products: 'Products',
@@ -81,6 +87,121 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
   return <label className="block text-xs font-semibold text-slate-600">{label}{children}</label>
 }
 
+function ProductFamilyPicker({
+  families,
+  value,
+  onSelect,
+}: {
+  families: BakeryProductFamily[]
+  value: string
+  onSelect: (familyId: string) => void
+}) {
+  const [search, setSearch] = useState('')
+  const [open, setOpen] = useState(false)
+  const [activeFamilyId, setActiveFamilyId] = useState('')
+  const pickerRef = useRef<HTMLDivElement>(null)
+  const pickerId = useId()
+  const selectedFamily = families.find((family) => family.id === value)
+  const filteredFamilies = families.filter((family) =>
+    `${family.name} ${family.code}`.toLowerCase().includes(search.trim().toLowerCase()),
+  )
+
+  useEffect(() => {
+    if (!open) return
+    const closeOnOutsideClick = (event: PointerEvent) => {
+      if (event.target instanceof Node && !pickerRef.current?.contains(event.target)) {
+        setOpen(false)
+        setSearch('')
+      }
+    }
+    document.addEventListener('pointerdown', closeOnOutsideClick)
+    return () => document.removeEventListener('pointerdown', closeOnOutsideClick)
+  }, [open])
+
+  const selectFamily = (familyId: string) => {
+    onSelect(familyId)
+    setOpen(false)
+    setSearch('')
+  }
+
+  const handleKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
+    const activeIndex = filteredFamilies.findIndex((family) => family.id === activeFamilyId)
+    if (event.key === 'ArrowDown') {
+      event.preventDefault()
+      setOpen(true)
+      setActiveFamilyId(filteredFamilies[Math.min(activeIndex + 1, filteredFamilies.length - 1)]?.id ?? '')
+    } else if (event.key === 'ArrowUp') {
+      event.preventDefault()
+      setOpen(true)
+      setActiveFamilyId(filteredFamilies[Math.max(activeIndex - 1, 0)]?.id ?? '')
+    } else if (event.key === 'Enter' && open) {
+      event.preventDefault()
+      const family = filteredFamilies.find((item) => item.id === activeFamilyId)
+      if (family) selectFamily(family.id)
+    } else if (event.key === 'Escape' && open) {
+      event.preventDefault()
+      setOpen(false)
+      setSearch('')
+    }
+  }
+
+  return <div ref={pickerRef} className="relative mt-1.5">
+    <input
+      type="text"
+      role="combobox"
+      aria-autocomplete="list"
+      aria-expanded={open}
+      aria-controls={open ? `${pickerId}-options` : undefined}
+      aria-activedescendant={open && activeFamilyId ? `${pickerId}-option-${activeFamilyId}` : undefined}
+      aria-required="true"
+      autoComplete="off"
+      placeholder="Search product family by name or code"
+      value={open ? search : selectedFamily ? `${selectedFamily.name} · ${selectedFamily.code}` : ''}
+      onFocus={() => {
+        setSearch('')
+        setOpen(true)
+        setActiveFamilyId(selectedFamily?.id ?? families[0]?.id ?? '')
+      }}
+      onBlur={() => {
+        setOpen(false)
+        setSearch('')
+      }}
+      onChange={(event) => {
+        const nextSearch = event.target.value
+        onSelect('')
+        const matchingFamilies = families.filter((family) =>
+          `${family.name} ${family.code}`.toLowerCase().includes(nextSearch.trim().toLowerCase()),
+        )
+        setSearch(nextSearch)
+        setOpen(true)
+        setActiveFamilyId(matchingFamilies[0]?.id ?? '')
+      }}
+      onKeyDown={handleKeyDown}
+      className={inputClass}
+    />
+    {open && <div
+      id={`${pickerId}-options`}
+      role="listbox"
+      aria-label="Product family options"
+      className="absolute left-0 right-0 top-full z-30 mt-1 max-h-56 overflow-y-auto rounded-lg border border-slate-200 bg-white p-1 shadow-lg"
+    >
+      {filteredFamilies.map((family) => <div
+        key={family.id}
+        id={`${pickerId}-option-${family.id}`}
+        role="option"
+        aria-selected={activeFamilyId === family.id}
+        onMouseDown={(event) => event.preventDefault()}
+        onMouseEnter={() => setActiveFamilyId(family.id)}
+        onClick={() => selectFamily(family.id)}
+        className={`cursor-pointer rounded-md px-3 py-2.5 text-xs font-medium ${activeFamilyId === family.id ? 'bg-slate-100 text-slate-900' : 'text-slate-600 hover:bg-slate-50'}`}
+      >
+        {family.name} · {family.code}
+      </div>)}
+      {filteredFamilies.length === 0 && <p role="status" className="px-3 py-2.5 text-xs font-normal text-slate-400">{families.length ? 'No matching product families.' : 'No active product families with sellable SKUs.'}</p>}
+    </div>}
+  </div>
+}
+
 function packagingMaterialsFromForm(form: FormData, prefix: string) {
   const ids = form.getAll(`${prefix}MaterialId`).map((value) => String(value))
   const quantities = form.getAll(`${prefix}Quantity`).map((value) => Number(value))
@@ -118,12 +239,16 @@ export default function BakeryProductionManagement({ canManage, canManageInvento
   const activeView = useSyncExternalStore(subscribeToProductionView, readProductionView, () => 'overview')
   const [productSearch, setProductSearch] = useState('')
   const [movementSearch, setMovementSearch] = useState('')
+  const [writeOffSearch, setWriteOffSearch] = useState('')
+  const [stockTab, setStockTab] = useState<StockTab>('movements')
   const [productDrawerOpen, setProductDrawerOpen] = useState(false)
   const [productDrawerMode, setProductDrawerMode] = useState<'create' | 'edit'>('create')
   const drawerCloseButton = useRef<HTMLButtonElement>(null)
   const [familyId, setFamilyId] = useState('')
   const [batchId, setBatchId] = useState('')
   const [receiptFamilyId, setReceiptFamilyId] = useState('')
+  const [receiptVariantId, setReceiptVariantId] = useState('')
+  const receiptFamilyInitialized = useRef(false)
   const [receiptReference, setReceiptReference] = useState('')
   const receiptReferenceRequestPending = useRef(false)
   const [familyImageFile, setFamilyImageFile] = useState<File | null>(null)
@@ -161,6 +286,9 @@ export default function BakeryProductionManagement({ canManage, canManageInvento
   const batches = workspace.data?.batches ?? []
   const lots = workspace.data?.lots ?? []
   const lotMovements = workspace.data?.lotMovements ?? []
+  const receiptFamilies = families.filter((item) =>
+    item.active && item.variants.some((variant) => variant.active),
+  )
   const stockBySku = Array.from(lots.reduce((balances, lot) => {
     const balance = balances.get(lot.variantId) ?? {
       sku: lot.sku,
@@ -185,14 +313,25 @@ export default function BakeryProductionManagement({ canManage, canManageInvento
   })
   const family = families.find((item) => item.id === familyId)
   const receiptFamily = families.find((item) => item.id === receiptFamilyId)
+  const eligibleWriteOffLots = lots.filter((lot) =>
+    lot.status === 'active' && lot.remainingQuantity > lot.reservedQuantity,
+  )
+  const allWriteOffMovements = lotMovements.filter((movement) => movement.type === 'Write-off')
+  const writeOffMovements = allWriteOffMovements.filter((movement) => {
+    const search = writeOffSearch.trim().toLocaleLowerCase()
+    return !search || [movement.date, movement.lotReference, movement.sku, movement.productName, movement.reason ?? '']
+      .some((value) => value.toLocaleLowerCase().includes(search))
+  })
   const activeBatches = batches.filter((batch) => batch.status === 'in_progress')
   const batch = activeBatches.find((item) => item.id === batchId)
   const availableStock = lots.reduce((total, lot) => total + Math.max(0, lot.remainingQuantity - lot.reservedQuantity), 0)
   const filteredMovements = lotMovements.filter((movement) => {
+    if (movement.type === 'Write-off') return false
     const search = movementSearch.trim().toLocaleLowerCase()
     return !search || [movement.date, movement.lotReference, movement.sku, movement.productName, movement.type, movement.reason ?? '']
       .some((value) => value.toLocaleLowerCase().includes(search))
   })
+  const movementHistoryCount = lotMovements.filter((movement) => movement.type !== 'Write-off').length
   const refresh = () => Promise.all([
     client.invalidateQueries({ queryKey: key }),
     client.invalidateQueries({ queryKey: ['dashboard-finished-inventory'] }),
@@ -247,10 +386,11 @@ export default function BakeryProductionManagement({ canManage, canManageInvento
   }, [familyId])
 
   useEffect(() => {
-    if (!receiptFamilyId && families.length) {
-      setReceiptFamilyId(families.find((item) => item.active)?.id ?? families[0].id)
+    if (!receiptFamilyInitialized.current && receiptFamilies.length) {
+      receiptFamilyInitialized.current = true
+      setReceiptFamilyId(receiptFamilies[0].id)
     }
-  }, [families, receiptFamilyId])
+  }, [receiptFamilies])
 
   useEffect(() => {
     if (!batchId && activeBatches.length) setBatchId(activeBatches[0].id)
@@ -695,10 +835,15 @@ export default function BakeryProductionManagement({ canManage, canManageInvento
   const submitManualReceipt = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     const form = new FormData(event.currentTarget)
+    const variantId = String(form.get('variantId'))
+    if (!receiptFamily || !receiptFamily.active || !receiptFamily.variants.some((variant) => variant.id === variantId && variant.active)) {
+      setMessage('Select an active product family and sellable SKU.')
+      return
+    }
     setMessage('')
     receiveLot.mutate({
-      familyId: String(form.get('familyId')),
-      variantId: String(form.get('variantId')),
+      familyId: receiptFamilyId,
+      variantId,
       quantity: Number(form.get('quantity')),
       productionDate: String(form.get('productionDate')),
       receiptDate: String(form.get('receiptDate')),
@@ -1124,33 +1269,221 @@ export default function BakeryProductionManagement({ canManage, canManageInvento
 
     {activeView === 'stock' && <section id="production-panel" role="tabpanel" aria-labelledby="production-tab-stock" tabIndex={0} className="space-y-4 outline-none">
       <div className="flex flex-wrap items-end justify-between gap-3">
-        <div><h3 className="text-base font-bold text-slate-900">Finished stock</h3><p className="mt-1 text-xs text-slate-500">Review lot balances, post allowed stock actions, and trace finished-stock movements.</p></div>
+        <div><h3 className="text-base font-bold text-slate-900">Finished stock</h3><p className="mt-1 text-xs text-slate-500">Record stock movements, review balances, and manage write-offs.</p></div>
         {!canManageInventory && <p className="rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600">Receiving and adjustments require inventory-management access.</p>}
       </div>
       <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
-        <div className="border-b border-slate-100 p-4"><h3 className="text-sm font-bold">Finished stock lots</h3><p className="mt-1 text-xs text-slate-500">Production and manual receipt lots with dated stock movements and lot-level balances.</p></div>
-        {stockBySku.length > 0 && <div className="border-b border-slate-100 p-4">
-          <h4 className="text-xs font-bold">Current stock by SKU</h4>
-          <div className="mt-2 overflow-auto"><table className="w-full min-w-[460px] text-left text-xs"><thead className="text-[10px] uppercase text-slate-500"><tr><th className="p-2">SKU</th><th className="p-2">On hand</th><th className="p-2">Reserved</th><th className="p-2">Available</th></tr></thead><tbody>{stockBySku.map((balance) => <tr key={balance.sku} className="border-t border-slate-100"><td className="p-2">{balance.sku} · {balance.productName}</td><td className="p-2">{balance.remainingQuantity} {balance.saleUnit}</td><td className="p-2">{balance.reservedQuantity} {balance.saleUnit}</td><td className="p-2 font-semibold">{balance.remainingQuantity - balance.reservedQuantity} {balance.saleUnit}</td></tr>)}</tbody></table></div>
-        </div>}
-        {canManageInventory && <form onSubmit={submitManualReceipt} className="grid gap-3 border-b border-slate-100 bg-slate-50/70 p-4 sm:grid-cols-2 xl:grid-cols-4">
-          <h4 className="text-xs font-bold sm:col-span-2 xl:col-span-4">Receive bakery finished stock</h4>
-          <Field label="Product family"><select required name="familyId" value={receiptFamilyId} onChange={(event) => setReceiptFamilyId(event.target.value)} className={inputClass}><option value="">Select family</option>{families.filter((item) => item.active).map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></Field>
-          <Field label="Sellable SKU"><select required name="variantId" className={inputClass}><option value="">Select SKU</option>{receiptFamily?.variants.filter((variant) => variant.active).map((variant) => <option key={variant.id} value={variant.id}>{variant.sku} · {variant.name}</option>)}</select></Field>
-          <Field label="Quantity"><input required name="quantity" type="number" min="1" step="1" className={inputClass} /></Field>
-          <Field label="Location"><input required name="location" maxLength={100} defaultValue="Main Warehouse" className={inputClass} /></Field>
-          <Field label="Production date"><input required name="productionDate" type="date" max={today()} defaultValue={today()} className={inputClass} /></Field>
-          <Field label="Receipt date"><input required name="receiptDate" type="date" max={today()} defaultValue={today()} className={inputClass} /></Field>
-          <Field label="Expiry / best-before date"><input required name="expiryDate" type="date" className={inputClass} /></Field>
-          <Field label="Receipt reference"><input required name="reference" maxLength={100} value={receiptReference} onChange={(event) => setReceiptReference(event.target.value)} disabled={!receiptReference || reserveReceiptReference.isPending} className={inputClass} /></Field>
-          <Field label="Reason"><input required name="reason" maxLength={300} className={inputClass} /></Field>
-          <button type="submit" disabled={receiveLot.isPending || !receiptReference || reserveReceiptReference.isPending || !receiptFamily?.variants.some((variant) => variant.active)} className="min-h-11 rounded-lg bg-primary px-4 text-xs font-semibold text-primary-foreground disabled:opacity-40 sm:col-span-2 xl:col-span-4">{receiveLot.isPending ? 'Receiving…' : 'Post manual receipt'}</button>
-        </form>}
-        {!lots.length ? <p className="p-5 text-xs text-slate-500">No finished-stock lots recorded.</p> : <div className="max-h-96 overflow-auto"><table className="w-full min-w-[1040px] text-left text-xs"><thead className="sticky top-0 bg-slate-50 text-[10px] uppercase text-slate-500"><tr><th className="p-3">Lot / SKU</th><th className="p-3">Produced</th><th className="p-3">Remaining</th><th className="p-3">Dates</th><th className="p-3">Source / status</th>{canManageInventory && <th className="p-3">Adjustment</th>}{canManage && <th className="p-3">Write-off</th>}</tr></thead><tbody>{lots.map((lot) => <tr key={lot.id} className="border-t border-slate-100"><td className="p-3">{lot.reference}<div className="text-slate-500">{lot.sku} · {lot.productName} · {lot.location}</div></td><td className="p-3">{lot.producedQuantity} {lot.saleUnit}</td><td className="p-3">{lot.remainingQuantity} {lot.saleUnit}</td><td className="p-3">{lot.productionDate}<div className="text-slate-500">{lot.dateLabelType.replace('_', ' ')} · {lot.expiryDate}</div></td><td className="p-3">{lot.sourceType === 'manual_receipt' ? 'Manual receipt' : lot.sourceType === 'legacy_migration' ? 'Legacy migration' : 'Bakery production'}<div className="text-slate-500">{lot.status}</div></td>{canManageInventory && <td className="p-2">{lot.status !== 'written_off' && <form onSubmit={submitLotAdjustment} className="flex min-w-[340px] gap-1"><input type="hidden" name="lotId" value={lot.id} /><select aria-label={`Adjustment direction for ${lot.reference}`} name="direction" className="w-20 rounded border border-slate-200 px-1 py-1.5"><option value="in">Increase</option><option value="out">Decrease</option></select><input aria-label={`Adjustment quantity for ${lot.reference}`} required name="quantity" type="number" min="1" step="1" placeholder="Qty" className="w-16 rounded border border-slate-200 px-2 py-1.5" /><input aria-label={`Adjustment date for ${lot.reference}`} required name="date" type="date" defaultValue={today()} max={today()} className="w-32 rounded border border-slate-200 px-2 py-1.5" /><input aria-label={`Adjustment reason for ${lot.reference}`} required name="reason" maxLength={300} placeholder="Reason" className="w-24 rounded border border-slate-200 px-2 py-1.5" /><button type="submit" disabled={adjustLot.isPending} className="rounded border border-slate-200 px-2 py-1.5 font-semibold disabled:opacity-40">Post</button></form>}</td>}{canManage && <td className="p-2">{lot.status === 'active' && lot.remainingQuantity > lot.reservedQuantity && <form onSubmit={submitWriteOff} className="flex min-w-[280px] gap-1"><input type="hidden" name="lotId" value={lot.id} /><input aria-label={`Write-off quantity for ${lot.reference}`} required name="quantity" type="number" min="1" max={lot.remainingQuantity - lot.reservedQuantity} step="1" placeholder="Qty" className="w-16 rounded border border-slate-200 px-2 py-1.5" /><input aria-label={`Write-off reason for ${lot.reference}`} required name="reason" placeholder="Reason" className="w-24 rounded border border-slate-200 px-2 py-1.5" /><input aria-label={`Write-off date for ${lot.reference}`} required name="date" type="date" defaultValue={today()} max={today()} className="w-32 rounded border border-slate-200 px-2 py-1.5" /><button type="submit" disabled={writeOffLot.isPending} className="rounded border border-rose-200 px-2 py-1.5 font-semibold text-rose-700 disabled:opacity-40">Write off</button></form>}</td>}</tr>)}</tbody></table></div>}
-        <div className="border-t border-slate-100 p-4">
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between"><div><h4 className="text-sm font-bold">Finished-stock movement history</h4><p className="mt-1 text-xs text-slate-500">{lotMovements.length} movements</p></div><label className="relative block w-full sm:max-w-xs"><Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-slate-400" /><input value={movementSearch} onChange={(event) => setMovementSearch(event.target.value)} aria-label="Search stock movements" placeholder="Search reference, SKU, or reason" className="min-h-10 w-full rounded-lg border border-slate-200 bg-white pl-9 pr-3 text-xs outline-none focus:border-primary focus:ring-2 focus:ring-ring/30" /></label></div>
-          {!filteredMovements.length ? <p className="mt-3 text-xs text-slate-500">{lotMovements.length ? 'No movements match your search.' : 'No finished-stock movements recorded.'}</p> : <div className="mt-3 max-h-64 overflow-auto"><table className="w-full min-w-[640px] text-left text-xs"><thead className="sticky top-0 bg-slate-50 text-[10px] uppercase text-slate-500"><tr><th className="p-2">Date</th><th className="p-2">Lot / SKU</th><th className="p-2">Movement</th><th className="p-2">Quantity</th><th className="p-2">Reason</th></tr></thead><tbody>{filteredMovements.map((movement) => <tr key={movement.id} className="border-t border-slate-100"><td className="p-2">{movement.date}</td><td className="p-2">{movement.lotReference}<div className="text-slate-500">{movement.sku} · {movement.productName}</div></td><td className="p-2">{movement.type}</td><td className="p-2">{movement.direction === 'out' ? '−' : '+'}{movement.quantity} {movement.saleUnit}</td><td className="p-2">{movement.reason || '—'}</td></tr>)}</tbody></table></div>}
+        <div className="border-b border-slate-100 p-4">
+          <h3 className="text-sm font-bold">Finished stock</h3>
+          <p className="mt-1 text-xs text-slate-500">Stock movements and write-offs are separated for easier day-to-day management.</p>
         </div>
+        <div role="tablist" aria-label="Finished stock tasks" className="flex gap-1 border-b border-slate-200 px-3">
+          {stockTabs.map((tab, index) => (
+            <button
+              key={tab}
+              id={`finished-stock-tab-${tab}`}
+              type="button"
+              role="tab"
+              aria-selected={stockTab === tab}
+              aria-controls={`finished-stock-panel-${tab}`}
+              tabIndex={stockTab === tab ? 0 : -1}
+              onClick={() => setStockTab(tab)}
+              onKeyDown={(event) => {
+                let nextIndex = index
+                if (event.key === 'ArrowRight') nextIndex = (index + 1) % stockTabs.length
+                else if (event.key === 'ArrowLeft') nextIndex = (index - 1 + stockTabs.length) % stockTabs.length
+                else if (event.key === 'Home') nextIndex = 0
+                else if (event.key === 'End') nextIndex = stockTabs.length - 1
+                else return
+                event.preventDefault()
+                const nextTab = stockTabs[nextIndex]
+                setStockTab(nextTab)
+                document.getElementById(`finished-stock-tab-${nextTab}`)?.focus()
+              }}
+              className={`min-h-10 border-b-2 px-3 py-2 text-xs font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary ${stockTab === tab ? 'border-primary text-primary' : 'border-transparent text-slate-600 hover:text-slate-900'}`}
+            >
+              {stockTabLabels[tab]}
+            </button>
+          ))}
+        </div>
+
+        <section
+          id="finished-stock-panel-movements"
+          role="tabpanel"
+          aria-labelledby="finished-stock-tab-movements"
+          tabIndex={0}
+          hidden={stockTab !== 'movements'}
+          className="space-y-4 p-4 outline-none"
+        >
+          {canManageInventory && <form onSubmit={submitManualReceipt} className="grid gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-4 sm:grid-cols-2 xl:grid-cols-4">
+            <h4 className="text-xs font-bold sm:col-span-2 xl:col-span-4">Receive bakery finished stock</h4>
+            <Field label="Product family">
+              <ProductFamilyPicker
+                families={receiptFamilies}
+                value={receiptFamilyId}
+                onSelect={(nextFamilyId) => {
+                  setReceiptFamilyId(nextFamilyId)
+                  setReceiptVariantId('')
+                }}
+              />
+            </Field>
+            <input type="hidden" name="familyId" value={receiptFamilyId} />
+            <Field label="Sellable SKU">
+              <select required name="variantId" value={receiptVariantId} onChange={(event) => setReceiptVariantId(event.target.value)} className={inputClass}>
+                <option value="">Select SKU</option>
+                {receiptFamily?.variants.filter((variant) => variant.active).map((variant) => (
+                  <option key={variant.id} value={variant.id}>{variant.sku} · {variant.name}</option>
+                ))}
+              </select>
+            </Field>
+            <Field label="Quantity"><input required name="quantity" type="number" min="1" step="1" className={inputClass} /></Field>
+            <Field label="Location"><input required name="location" maxLength={100} defaultValue="Main Warehouse" className={inputClass} /></Field>
+            <Field label="Production date"><input required name="productionDate" type="date" max={today()} defaultValue={today()} className={inputClass} /></Field>
+            <Field label="Receipt date"><input required name="receiptDate" type="date" max={today()} defaultValue={today()} className={inputClass} /></Field>
+            <Field label="Expiry / best-before date"><input required name="expiryDate" type="date" className={inputClass} /></Field>
+            <Field label="Receipt reference"><input required name="reference" maxLength={100} value={receiptReference} onChange={(event) => setReceiptReference(event.target.value)} disabled={!receiptReference || reserveReceiptReference.isPending} className={inputClass} /></Field>
+            <Field label="Reason">
+              <select required name="reason" defaultValue="Stock In" className={inputClass}>
+                <option value="Stock In">Stock In</option>
+                <option value="Return">Return</option>
+                <option value="Others">Others</option>
+              </select>
+            </Field>
+            <button type="submit" disabled={receiveLot.isPending || !receiptReference || reserveReceiptReference.isPending || !receiptFamily || !receiptFamily.active || !receiptFamily.variants.some((variant) => variant.active)} className="min-h-11 rounded-lg bg-primary px-4 text-xs font-semibold text-primary-foreground disabled:opacity-40 sm:col-span-2 xl:col-span-4">{receiveLot.isPending ? 'Receiving…' : 'Post manual receipt'}</button>
+          </form>}
+
+          <section aria-labelledby="finished-stock-balances-heading" className="overflow-hidden rounded-xl border border-slate-200">
+            <div className="border-b border-slate-100 px-4 py-3">
+              <h4 id="finished-stock-balances-heading" className="text-xs font-bold">Current stock by SKU</h4>
+              <p className="mt-1 text-[11px] text-slate-500">A current balance snapshot; movement history below shows how stock changed over time.</p>
+            </div>
+            {stockBySku.length > 0 ? <div className="max-h-52 overflow-auto">
+              <table className="w-full min-w-[460px] text-left text-xs">
+                <thead className="bg-slate-50 text-[10px] uppercase text-slate-500">
+                  <tr><th className="p-2">SKU</th><th className="p-2">On hand</th><th className="p-2">Reserved</th><th className="p-2">Available</th></tr>
+                </thead>
+                <tbody>{stockBySku.map((balance) => <tr key={balance.sku} className="border-t border-slate-100">
+                  <td className="p-2">{balance.sku} · {balance.productName}</td>
+                  <td className="p-2">{balance.remainingQuantity} {balance.saleUnit}</td>
+                  <td className="p-2">{balance.reservedQuantity} {balance.saleUnit}</td>
+                  <td className="p-2 font-semibold">{balance.remainingQuantity - balance.reservedQuantity} {balance.saleUnit}</td>
+                </tr>)}</tbody>
+              </table>
+            </div> : <p className="px-4 py-3 text-xs text-slate-500">No finished stock balances recorded.</p>}
+          </section>
+
+          <section aria-labelledby="finished-stock-lots-heading" className="overflow-hidden rounded-xl border border-slate-200">
+            <div className="border-b border-slate-100 p-4">
+              <h4 id="finished-stock-lots-heading" className="text-sm font-bold">Finished stock lots</h4>
+              <p className="mt-1 text-xs text-slate-500">Review lot-level quantities and post allowed adjustments.</p>
+            </div>
+            {!lots.length ? <p className="p-5 text-xs text-slate-500">No finished-stock lots recorded.</p> : <div className="max-h-96 overflow-auto">
+              <table className="w-full min-w-[900px] text-left text-xs">
+                <thead className="sticky top-0 bg-slate-50 text-[10px] uppercase text-slate-500">
+                  <tr><th className="p-3">Lot / SKU</th><th className="p-3">Produced</th><th className="p-3">Remaining</th><th className="p-3">Dates</th><th className="p-3">Source / status</th>{canManageInventory && <th className="p-3">Adjustment</th>}</tr>
+                </thead>
+                <tbody>{lots.map((lot) => <tr key={lot.id} className="border-t border-slate-100">
+                  <td className="p-3">{lot.reference}<div className="text-slate-500">{lot.sku} · {lot.productName} · {lot.location}</div></td>
+                  <td className="p-3">{lot.producedQuantity} {lot.saleUnit}</td>
+                  <td className="p-3">{lot.remainingQuantity} {lot.saleUnit}</td>
+                  <td className="p-3">{lot.productionDate}<div className="text-slate-500">{lot.dateLabelType.replace('_', ' ')} · {lot.expiryDate}</div></td>
+                  <td className="p-3">{lot.sourceType === 'manual_receipt' ? 'Manual receipt' : lot.sourceType === 'legacy_migration' ? 'Legacy migration' : 'Bakery production'}<div className="text-slate-500">{lot.status}</div></td>
+                  {canManageInventory && <td className="p-2">{lot.status !== 'written_off' && <form onSubmit={submitLotAdjustment} className="flex min-w-[340px] gap-1">
+                    <input type="hidden" name="lotId" value={lot.id} />
+                    <select aria-label={`Adjustment direction for ${lot.reference}`} name="direction" className="w-20 rounded border border-slate-200 px-1 py-1.5"><option value="in">Increase</option><option value="out">Decrease</option></select>
+                    <input aria-label={`Adjustment quantity for ${lot.reference}`} required name="quantity" type="number" min="1" step="1" placeholder="Qty" className="w-16 rounded border border-slate-200 px-2 py-1.5" />
+                    <input aria-label={`Adjustment date for ${lot.reference}`} required name="date" type="date" defaultValue={today()} max={today()} className="w-32 rounded border border-slate-200 px-2 py-1.5" />
+                    <input aria-label={`Adjustment reason for ${lot.reference}`} required name="reason" maxLength={300} placeholder="Reason" className="w-24 rounded border border-slate-200 px-2 py-1.5" />
+                    <button type="submit" disabled={adjustLot.isPending} className="rounded border border-slate-200 px-2 py-1.5 font-semibold disabled:opacity-40">Post</button>
+                  </form>}</td>}
+                </tr>)}</tbody>
+              </table>
+            </div>}
+          </section>
+
+          <section aria-labelledby="finished-stock-movements-heading" className="overflow-hidden rounded-xl border border-slate-200">
+            <div className="flex flex-col gap-3 border-b border-slate-100 p-4 sm:flex-row sm:items-center sm:justify-between">
+              <div><h4 id="finished-stock-movements-heading" className="text-sm font-bold">Movement history</h4><p className="mt-1 text-xs text-slate-500">{movementHistoryCount} movements · write-offs are listed separately</p></div>
+              <label className="relative block w-full sm:max-w-xs">
+                <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-slate-400" />
+                <input value={movementSearch} onChange={(event) => setMovementSearch(event.target.value)} aria-label="Search stock movements" placeholder="Search reference, SKU, or reason" className="min-h-10 w-full rounded-lg border border-slate-200 bg-white pl-9 pr-3 text-xs outline-none focus:border-primary focus:ring-2 focus:ring-ring/30" />
+              </label>
+            </div>
+            {!filteredMovements.length ? <p className="p-4 text-xs text-slate-500">{movementHistoryCount ? 'No movements match your search.' : 'No finished-stock movements recorded.'}</p> : <div className="max-h-64 overflow-auto">
+              <table className="w-full min-w-[640px] text-left text-xs">
+                <thead className="sticky top-0 bg-slate-50 text-[10px] uppercase text-slate-500">
+                  <tr><th className="p-2">Date</th><th className="p-2">Lot / SKU</th><th className="p-2">Movement</th><th className="p-2">Quantity</th><th className="p-2">Reason</th></tr>
+                </thead>
+                <tbody>{filteredMovements.map((movement) => <tr key={movement.id} className="border-t border-slate-100">
+                  <td className="p-2">{movement.date}</td>
+                  <td className="p-2">{movement.lotReference}<div className="text-slate-500">{movement.sku} · {movement.productName}</div></td>
+                  <td className="p-2">{movement.type}</td>
+                  <td className="p-2">{movement.direction === 'out' ? '−' : '+'}{movement.quantity} {movement.saleUnit}</td>
+                  <td className="p-2">{movement.reason || '—'}</td>
+                </tr>)}</tbody>
+              </table>
+            </div>}
+          </section>
+        </section>
+
+        <section
+          id="finished-stock-panel-write-offs"
+          role="tabpanel"
+          aria-labelledby="finished-stock-tab-write-offs"
+          tabIndex={0}
+          hidden={stockTab !== 'write-offs'}
+          className="space-y-4 p-4 outline-none"
+        >
+          <section aria-labelledby="finished-stock-write-off-management-heading" className="overflow-hidden rounded-xl border border-slate-200">
+            <div className="border-b border-slate-100 p-4">
+              <h4 id="finished-stock-write-off-management-heading" className="text-sm font-bold">Manage write-offs</h4>
+              <p className="mt-1 text-xs text-slate-500">Remove expired, damaged, or otherwise unusable products from available stock.</p>
+            </div>
+            {!canManage && <p className="p-4 text-xs text-slate-600">Write-off actions are restricted by your role.</p>}
+            {canManage && !eligibleWriteOffLots.length && <p className="p-4 text-xs text-slate-500">No active lots have unreserved stock available to write off.</p>}
+            {canManage && eligibleWriteOffLots.length > 0 && <div className="overflow-auto">
+              <table className="w-full min-w-[900px] text-left text-xs">
+                <thead className="bg-slate-50 text-[10px] uppercase text-slate-500">
+                  <tr><th className="p-3">Lot / SKU</th><th className="p-3">Available</th><th className="p-3">Quantity</th><th className="p-3">Date</th><th className="p-3">Reason</th><th className="p-3">Action</th></tr>
+                </thead>
+                <tbody>{eligibleWriteOffLots.map((lot) => <tr key={lot.id} className="border-t border-slate-100">
+                  <td className="p-3">{lot.reference}<div className="text-slate-500">{lot.sku} · {lot.productName}</div></td>
+                  <td className="p-3">{lot.remainingQuantity - lot.reservedQuantity} {lot.saleUnit}</td>
+                  <td className="p-2"><input aria-label={`Write-off quantity for ${lot.reference}`} required name="quantity" form={`write-off-${lot.id}`} type="number" min="1" max={lot.remainingQuantity - lot.reservedQuantity} step="1" placeholder="Qty" className="w-20 rounded border border-slate-200 px-2 py-1.5" /></td>
+                  <td className="p-2"><input aria-label={`Write-off date for ${lot.reference}`} required name="date" form={`write-off-${lot.id}`} type="date" defaultValue={today()} max={today()} className="w-36 rounded border border-slate-200 px-2 py-1.5" /></td>
+                  <td className="p-2"><input aria-label={`Write-off reason for ${lot.reference}`} required name="reason" form={`write-off-${lot.id}`} maxLength={300} placeholder="Reason" className="w-40 rounded border border-slate-200 px-2 py-1.5" /></td>
+                  <td className="p-2"><form id={`write-off-${lot.id}`} onSubmit={submitWriteOff} className="flex gap-1">
+                    <input type="hidden" name="lotId" value={lot.id} />
+                    <button type="submit" disabled={writeOffLot.isPending} className="rounded border border-rose-200 px-2 py-1.5 font-semibold text-rose-700 disabled:opacity-40">Write off</button>
+                  </form></td>
+                </tr>)}</tbody>
+              </table>
+            </div>}
+          </section>
+
+          <section aria-labelledby="finished-stock-write-off-history-heading" className="overflow-hidden rounded-xl border border-slate-200">
+            <div className="flex flex-col gap-3 border-b border-slate-100 p-4 sm:flex-row sm:items-center sm:justify-between">
+              <div><h4 id="finished-stock-write-off-history-heading" className="text-sm font-bold">Write-off history</h4><p className="mt-1 text-xs text-slate-500">{allWriteOffMovements.length} write-offs recorded</p></div>
+              <label className="relative block w-full sm:max-w-xs">
+                <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-slate-400" />
+                <input value={writeOffSearch} onChange={(event) => setWriteOffSearch(event.target.value)} aria-label="Search write-offs" placeholder="Search reference, SKU, or reason" className="min-h-10 w-full rounded-lg border border-slate-200 bg-white pl-9 pr-3 text-xs outline-none focus:border-primary focus:ring-2 focus:ring-ring/30" />
+              </label>
+            </div>
+            {!writeOffMovements.length ? <p className="p-4 text-xs text-slate-500">{allWriteOffMovements.length ? 'No write-offs match your search.' : 'No write-offs recorded.'}</p> : <div className="max-h-64 overflow-auto">
+              <table className="w-full min-w-[640px] text-left text-xs">
+                <thead className="sticky top-0 bg-slate-50 text-[10px] uppercase text-slate-500">
+                  <tr><th className="p-2">Date</th><th className="p-2">Lot / SKU</th><th className="p-2">Quantity</th><th className="p-2">Reason</th></tr>
+                </thead>
+                <tbody>{writeOffMovements.map((movement) => <tr key={movement.id} className="border-t border-slate-100">
+                  <td className="p-2">{movement.date}</td>
+                  <td className="p-2">{movement.lotReference}<div className="text-slate-500">{movement.sku} · {movement.productName}</div></td>
+                  <td className="p-2">{movement.quantity} {movement.saleUnit}</td>
+                  <td className="p-2">{movement.reason || '—'}</td>
+                </tr>)}</tbody>
+              </table>
+            </div>}
+          </section>
+        </section>
       </div>
     </section>}
   </div>

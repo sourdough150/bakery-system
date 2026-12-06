@@ -46,6 +46,9 @@ const saleReceipt: ManagedReceipt = {
   total: 48000,
   paidAmount: 48000,
   balance: 0,
+  fulfilmentMethod: 'Delivery',
+  deliveryFee: 24000,
+  deliveryAddress: 'Riverside, Kampala',
   isFavorite: false,
   isArchived: false,
 }
@@ -78,6 +81,11 @@ describe('receipt management page', () => {
     expect(await screen.findByText('SAL-2026-000001')).toBeTruthy()
     expect(screen.getByText('Saved customer')).toBeTruthy()
     expect(screen.getAllByText(/48,000/).length).toBeGreaterThan(0)
+
+    fireEvent.click(screen.getByRole('button', { name: 'View SAL-2026-000001' }))
+    expect(await screen.findByText('Delivery fee')).toBeTruthy()
+    expect(screen.getByText('Riverside, Kampala')).toBeTruthy()
+    expect(screen.getByText('Delivery')).toBeTruthy()
 
     fireEvent.click(screen.getByRole('button', { name: 'Favorite SAL-2026-000001' }))
     await waitFor(() => expect(receiptApi.setManagedReceiptFavorite).toHaveBeenCalledWith('sales', 'SALE-1', true))

@@ -56,6 +56,9 @@ export type Sale = {
   txnID?: string;
   paymentTerms?: "Paid now" | "Same-day" | "Credit";
   dueDate?: string;
+  fulfilmentMethod?: "Delivery" | "Pickup";
+  deliveryFee?: number;
+  deliveryAddress?: string;
   creditNeedsReview?: boolean;
   reference: string;
   receiptNumber?: string;
@@ -104,6 +107,9 @@ export type ManagedReceipt = {
   total?: number;
   paidAmount?: number;
   balance?: number;
+  fulfilmentMethod?: "Delivery" | "Pickup";
+  deliveryFee?: number;
+  deliveryAddress?: string;
   isFavorite: boolean;
   isArchived: boolean;
   archivedAt?: string | null;

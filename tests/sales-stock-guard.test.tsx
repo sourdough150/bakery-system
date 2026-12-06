@@ -9,6 +9,7 @@ const salesApi = vi.hoisted(() => ({
   listOrders: vi.fn(),
   listBakeryOrderCatalog: vi.fn(),
   listSalesOwners: vi.fn(),
+  createSale: vi.fn(),
 }))
 
 vi.mock('@/lib/user-api', async (importOriginal) => {
@@ -18,6 +19,7 @@ vi.mock('@/lib/user-api', async (importOriginal) => {
     listOrders: salesApi.listOrders,
     listBakeryOrderCatalog: salesApi.listBakeryOrderCatalog,
     listSalesOwners: salesApi.listSalesOwners,
+    createSale: salesApi.createSale,
   }
 })
 
@@ -195,6 +197,60 @@ describe('sales stock guard', () => {
 
     fireEvent.change(quantity!, { target: { value: '2' } })
     await waitFor(() => expect((submit as HTMLButtonElement).disabled).toBe(false))
+  })
+
+  it('defaults to Pickup and submits an editable delivery fee and address in the total', async () => {
+    salesApi.listBakeryOrderCatalog.mockResolvedValue([{ ...product, availableQuantity: 5 }])
+    salesApi.createSale.mockResolvedValue({
+      sale: {
+        id: 'SALE-1',
+        date: '2026-10-28',
+        customer: 'Walk-in customer',
+        product: 'Sourdough loaf',
+        quantity: 1,
+        total: 29000,
+        status: 'Paid',
+        method: 'Cash',
+        paymentTerms: 'Paid now',
+        reference: 'SAL-2026-000001',
+        receiptNumber: 'SAL-2026-000001',
+        fulfilmentMethod: 'Delivery',
+        deliveryFee: 5000,
+        deliveryAddress: 'Main Street, Central',
+      },
+      payments: [],
+      replayed: false,
+    })
+    renderSales()
+    fireEvent.click(screen.getByRole('button', { name: /add sale/i }))
+    await screen.findByRole('dialog', { name: 'Record sale' })
+
+    const pickup = screen.getByRole('radio', { name: /Pickup/ }) as HTMLInputElement
+    expect(pickup.checked).toBe(true)
+    expect(screen.queryByLabelText(/Delivery fee \(UGX\)/)).toBeNull()
+
+    const productPicker = screen.getByRole('combobox', { name: 'Bakery product' })
+    fireEvent.focus(productPicker)
+    fireEvent.change(productPicker, { target: { value: 'SD-LOAF' } })
+    fireEvent.click(await screen.findByRole('option', { name: /Sourdough loaf · SD-LOAF/ }))
+    fireEvent.click(screen.getByRole('radio', { name: /Delivery/ }))
+
+    const fee = screen.getByLabelText(/Delivery fee \(UGX\)/) as HTMLInputElement
+    expect(fee.value).toBe('8000')
+    expect((screen.getByLabelText('Initial payment (UGX)') as HTMLInputElement).value).toBe('32000')
+    fireEvent.change(fee, { target: { value: '5000' } })
+    fireEvent.change(screen.getByLabelText(/Delivery address \/ location/), { target: { value: 'Main Street, Central' } })
+    expect((screen.getByLabelText('Initial payment (UGX)') as HTMLInputElement).value).toBe('29000')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Complete sale' }))
+    await waitFor(() => expect(salesApi.createSale).toHaveBeenCalledWith(expect.objectContaining({
+      fulfilmentMethod: 'Delivery',
+      deliveryFee: 5000,
+      deliveryAddress: 'Main Street, Central',
+      initialPaymentAmount: 29000,
+    })))
+    expect((await screen.findAllByText('Delivery fee')).length).toBeGreaterThan(0)
+    expect(screen.getAllByText('Main Street, Central')).toHaveLength(2)
   })
 
   it('shows only one pending order and prioritizes a high-priority order', async () => {
