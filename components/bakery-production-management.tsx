@@ -22,6 +22,7 @@ import {
   updateBakeryProductVariant,
   uploadBakeryProductImage,
   receiveBakeryFinishedStockLot,
+  reserveBakeryFinishedStockReceiptReference,
   writeOffFinishedStockLot,
   type BakeryProductFamily,
   type ProductionMaterial,
@@ -123,6 +124,8 @@ export default function BakeryProductionManagement({ canManage, canManageInvento
   const [familyId, setFamilyId] = useState('')
   const [batchId, setBatchId] = useState('')
   const [receiptFamilyId, setReceiptFamilyId] = useState('')
+  const [receiptReference, setReceiptReference] = useState('')
+  const receiptReferenceRequestPending = useRef(false)
   const [familyImageFile, setFamilyImageFile] = useState<File | null>(null)
   const [familyImagePreview, setFamilyImagePreview] = useState('')
   const [familyImageAltText, setFamilyImageAltText] = useState('')
@@ -449,6 +452,21 @@ export default function BakeryProductionManagement({ canManage, canManageInvento
     },
     onError: (error) => setMessage(errorMessage(error)),
   })
+  const reserveReceiptReference = useMutation({
+    mutationFn: reserveBakeryFinishedStockReceiptReference,
+    onMutate: () => {
+      receiptReferenceRequestPending.current = true
+    },
+    onSuccess: ({ reference }) => {
+      setReceiptReference(reference)
+      receiptReferenceRequestPending.current = false
+    },
+    onError: (error) => {
+      setReceiptReference('')
+      receiptReferenceRequestPending.current = false
+      setMessage(errorMessage(error))
+    },
+  })
   const writeOffLot = useMutation({
     mutationFn: ({ id, input }: { id: string; input: Parameters<typeof writeOffFinishedStockLot>[1] }) => writeOffFinishedStockLot(id, input),
     onSuccess: async ({ lot }) => {
@@ -462,9 +480,22 @@ export default function BakeryProductionManagement({ canManage, canManageInvento
     onSuccess: async ({ lot }) => {
       setMessage(`${lot.reference} received into bakery finished stock.`)
       await refresh()
+      setReceiptReference('')
+      reserveReceiptReference.mutate()
     },
     onError: (error) => setMessage(errorMessage(error)),
   })
+
+  useEffect(() => {
+    if (
+      activeView === 'stock' &&
+      canManageInventory &&
+      !receiptReference &&
+      !receiptReferenceRequestPending.current
+    ) {
+      reserveReceiptReference.mutate()
+    }
+  }, [activeView, canManageInventory])
   const adjustLot = useMutation({
     mutationFn: ({ id, input }: { id: string; input: Parameters<typeof adjustBakeryFinishedStockLot>[1] }) => adjustBakeryFinishedStockLot(id, input),
     onSuccess: async ({ lot }) => {
@@ -1111,9 +1142,9 @@ export default function BakeryProductionManagement({ canManage, canManageInvento
           <Field label="Production date"><input required name="productionDate" type="date" max={today()} defaultValue={today()} className={inputClass} /></Field>
           <Field label="Receipt date"><input required name="receiptDate" type="date" max={today()} defaultValue={today()} className={inputClass} /></Field>
           <Field label="Expiry / best-before date"><input required name="expiryDate" type="date" className={inputClass} /></Field>
-          <Field label="Receipt reference"><input required name="reference" maxLength={100} className={inputClass} /></Field>
+          <Field label="Receipt reference"><input required name="reference" maxLength={100} value={receiptReference} onChange={(event) => setReceiptReference(event.target.value)} disabled={!receiptReference || reserveReceiptReference.isPending} className={inputClass} /></Field>
           <Field label="Reason"><input required name="reason" maxLength={300} className={inputClass} /></Field>
-          <button type="submit" disabled={receiveLot.isPending || !receiptFamily?.variants.some((variant) => variant.active)} className="min-h-11 rounded-lg bg-primary px-4 text-xs font-semibold text-primary-foreground disabled:opacity-40 sm:col-span-2 xl:col-span-4">{receiveLot.isPending ? 'Receiving…' : 'Post manual receipt'}</button>
+          <button type="submit" disabled={receiveLot.isPending || !receiptReference || reserveReceiptReference.isPending || !receiptFamily?.variants.some((variant) => variant.active)} className="min-h-11 rounded-lg bg-primary px-4 text-xs font-semibold text-primary-foreground disabled:opacity-40 sm:col-span-2 xl:col-span-4">{receiveLot.isPending ? 'Receiving…' : 'Post manual receipt'}</button>
         </form>}
         {!lots.length ? <p className="p-5 text-xs text-slate-500">No finished-stock lots recorded.</p> : <div className="max-h-96 overflow-auto"><table className="w-full min-w-[1040px] text-left text-xs"><thead className="sticky top-0 bg-slate-50 text-[10px] uppercase text-slate-500"><tr><th className="p-3">Lot / SKU</th><th className="p-3">Produced</th><th className="p-3">Remaining</th><th className="p-3">Dates</th><th className="p-3">Source / status</th>{canManageInventory && <th className="p-3">Adjustment</th>}{canManage && <th className="p-3">Write-off</th>}</tr></thead><tbody>{lots.map((lot) => <tr key={lot.id} className="border-t border-slate-100"><td className="p-3">{lot.reference}<div className="text-slate-500">{lot.sku} · {lot.productName} · {lot.location}</div></td><td className="p-3">{lot.producedQuantity} {lot.saleUnit}</td><td className="p-3">{lot.remainingQuantity} {lot.saleUnit}</td><td className="p-3">{lot.productionDate}<div className="text-slate-500">{lot.dateLabelType.replace('_', ' ')} · {lot.expiryDate}</div></td><td className="p-3">{lot.sourceType === 'manual_receipt' ? 'Manual receipt' : lot.sourceType === 'legacy_migration' ? 'Legacy migration' : 'Bakery production'}<div className="text-slate-500">{lot.status}</div></td>{canManageInventory && <td className="p-2">{lot.status !== 'written_off' && <form onSubmit={submitLotAdjustment} className="flex min-w-[340px] gap-1"><input type="hidden" name="lotId" value={lot.id} /><select aria-label={`Adjustment direction for ${lot.reference}`} name="direction" className="w-20 rounded border border-slate-200 px-1 py-1.5"><option value="in">Increase</option><option value="out">Decrease</option></select><input aria-label={`Adjustment quantity for ${lot.reference}`} required name="quantity" type="number" min="1" step="1" placeholder="Qty" className="w-16 rounded border border-slate-200 px-2 py-1.5" /><input aria-label={`Adjustment date for ${lot.reference}`} required name="date" type="date" defaultValue={today()} max={today()} className="w-32 rounded border border-slate-200 px-2 py-1.5" /><input aria-label={`Adjustment reason for ${lot.reference}`} required name="reason" maxLength={300} placeholder="Reason" className="w-24 rounded border border-slate-200 px-2 py-1.5" /><button type="submit" disabled={adjustLot.isPending} className="rounded border border-slate-200 px-2 py-1.5 font-semibold disabled:opacity-40">Post</button></form>}</td>}{canManage && <td className="p-2">{lot.status === 'active' && lot.remainingQuantity > lot.reservedQuantity && <form onSubmit={submitWriteOff} className="flex min-w-[280px] gap-1"><input type="hidden" name="lotId" value={lot.id} /><input aria-label={`Write-off quantity for ${lot.reference}`} required name="quantity" type="number" min="1" max={lot.remainingQuantity - lot.reservedQuantity} step="1" placeholder="Qty" className="w-16 rounded border border-slate-200 px-2 py-1.5" /><input aria-label={`Write-off reason for ${lot.reference}`} required name="reason" placeholder="Reason" className="w-24 rounded border border-slate-200 px-2 py-1.5" /><input aria-label={`Write-off date for ${lot.reference}`} required name="date" type="date" defaultValue={today()} max={today()} className="w-32 rounded border border-slate-200 px-2 py-1.5" /><button type="submit" disabled={writeOffLot.isPending} className="rounded border border-rose-200 px-2 py-1.5 font-semibold text-rose-700 disabled:opacity-40">Write off</button></form>}</td>}</tr>)}</tbody></table></div>}
         <div className="border-t border-slate-100 p-4">

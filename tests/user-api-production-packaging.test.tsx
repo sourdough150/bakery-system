@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { createProductionMaterial, deleteProductionMaterial, receiveProductionMaterial, updateProductionMaterial } from '@/lib/user-api'
+import { createProductionMaterial, deleteProductionMaterial, receiveProductionMaterial, reserveBakeryFinishedStockReceiptReference, updateProductionMaterial } from '@/lib/user-api'
 
 function jsonResponse(payload: unknown, status = 200): Response {
   return {
@@ -12,6 +12,20 @@ function jsonResponse(payload: unknown, status = 200): Response {
 afterEach(() => vi.unstubAllGlobals())
 
 describe('raw-material packaging API', () => {
+  it('reserves the next finished-stock receipt reference from the backend', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({
+      reference: 'FSR-2026-000001',
+    }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    await expect(reserveBakeryFinishedStockReceiptReference()).resolves.toEqual({
+      reference: 'FSR-2026-000001',
+    })
+
+    expect(fetchMock.mock.calls[0]?.[0]).toContain('/production/bakery/lots/receipt-reference')
+    expect(fetchMock.mock.calls[0]?.[1]).toMatchObject({ method: 'POST' })
+  })
+
   it('sends packaging levels when creating a material', async () => {
     const fetchMock = vi.fn().mockResolvedValue(jsonResponse({
       material: {

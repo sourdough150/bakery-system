@@ -11,6 +11,7 @@ const imageApi = vi.hoisted(() => ({
   listFinishedStockLotMovements: vi.fn(),
   listProductionMaterials: vi.fn(),
   receiveBakeryFinishedStockLot: vi.fn(),
+  reserveBakeryFinishedStockReceiptReference: vi.fn(),
   uploadBakeryProductImage: vi.fn(),
   updateBakeryProductFamily: vi.fn(),
   updateBakeryProductVariant: vi.fn(),
@@ -32,6 +33,7 @@ vi.mock('@/lib/user-api', () => ({
   listProductionMaterials: imageApi.listProductionMaterials,
   retryBakeryProductImageCleanup: imageApi.retryBakeryProductImageCleanup,
   receiveBakeryFinishedStockLot: imageApi.receiveBakeryFinishedStockLot,
+  reserveBakeryFinishedStockReceiptReference: imageApi.reserveBakeryFinishedStockReceiptReference,
   saveBakeryRecipe: vi.fn(),
   updateBakeryProductFamily: imageApi.updateBakeryProductFamily,
   updateBakeryProductVariant: imageApi.updateBakeryProductVariant,
@@ -107,6 +109,13 @@ describe('bakery product profile image', () => {
       lot: { reference: 'RECEIPT-001' },
       replayed: false,
     })
+    imageApi.reserveBakeryFinishedStockReceiptReference
+      .mockResolvedValueOnce({
+        reference: 'FSR-2026-000001',
+      })
+      .mockResolvedValueOnce({
+        reference: 'FSR-2026-000002',
+      })
     imageApi.listProductionMaterials.mockResolvedValue({ materials: [] })
     imageApi.uploadBakeryProductImage.mockResolvedValue({
       url: 'https://res.cloudinary.com/demo/image/upload/sourdough.webp',
@@ -397,6 +406,7 @@ describe('bakery product profile image', () => {
     await openView('Finished stock')
     const receiptForm = (await screen.findByRole('heading', { name: 'Receive bakery finished stock' })).closest('form')
     if (!receiptForm) throw new Error('Manual receipt form was not rendered.')
+    await waitFor(() => expect((within(receiptForm).getByLabelText('Receipt reference') as HTMLInputElement).value).toBe('FSR-2026-000001'))
     fireEvent.change(within(receiptForm).getByLabelText('Product family'), { target: { value: family.id } })
     fireEvent.change(within(receiptForm).getByLabelText('Sellable SKU'), { target: { value: familyWithVariant.variants[0].id } })
     fireEvent.change(within(receiptForm).getByLabelText('Quantity'), { target: { value: '12' } })
@@ -419,6 +429,8 @@ describe('bakery product profile image', () => {
       idempotencyKey: expect.stringMatching(/^BAKERY-RECEIPT/),
     })))
     await waitFor(() => expect(client.getQueryState(inventoryQueryKey)?.isInvalidated).toBe(true))
+    await waitFor(() => expect((within(receiptForm).getByLabelText('Receipt reference') as HTMLInputElement).value).toBe('FSR-2026-000002'))
+    expect(imageApi.reserveBakeryFinishedStockReceiptReference).toHaveBeenCalledTimes(2)
   })
 
   it('shows the tabbed overview by default with one active panel', async () => {

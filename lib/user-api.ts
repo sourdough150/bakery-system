@@ -1122,6 +1122,12 @@ export async function listFinishedStockLotMovements(options: { from?: string; to
   return request<{ movements: BakeryFinishedStockMovementRecord[] }>(`/production/bakery/lots/movements${query}`);
 }
 
+export async function reserveBakeryFinishedStockReceiptReference() {
+  return request<{ reference: string }>("/production/bakery/lots/receipt-reference", {
+    method: "POST",
+  });
+}
+
 export async function receiveBakeryFinishedStockLot(input: {
   familyId: string;
   variantId: string;
