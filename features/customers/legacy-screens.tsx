@@ -966,6 +966,13 @@ export function CustomerFormDialog({
   onSave: (form: FormData) => void;
 }) {
   const [type, setType] = useState(customer?.type ?? "Small dealer");
+  const [customerName, setCustomerName] = useState(customer?.name ?? "");
+  const [contact, setContact] = useState(
+    customer?.contact ?? customer?.name ?? "",
+  );
+  const [contactEdited, setContactEdited] = useState(
+    Boolean(customer?.contact && customer.contact !== customer.name),
+  );
   const fieldClass =
     "mt-1.5 w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm font-normal outline-none focus:border-[#8b5cf6] focus:ring-2 focus:ring-purple-100";
   const labelClass = "block text-xs font-semibold text-slate-600";
@@ -1023,8 +1030,14 @@ export function CustomerFormDialog({
               Customer or business name
               <input
                 required
+                autoFocus
                 name="name"
-                defaultValue={customer?.name ?? ""}
+                value={customerName}
+                onChange={(event) => {
+                  const nextName = event.target.value;
+                  setCustomerName(nextName);
+                  if (!contactEdited) setContact(nextName);
+                }}
                 className={fieldClass}
                 placeholder="Registered customer name"
               />
@@ -1056,7 +1069,11 @@ export function CustomerFormDialog({
               <input
                 required={!customer || Boolean(customer.contact)}
                 name="contact"
-                defaultValue={customer?.contact ?? ""}
+                value={contact}
+                onChange={(event) => {
+                  setContact(event.target.value);
+                  setContactEdited(true);
+                }}
                 className={fieldClass}
                 placeholder="Full name"
               />
@@ -1134,7 +1151,7 @@ export function CustomerFormDialog({
               <input
                 required={!customer || Boolean(customer.referredBy)}
                 name="referredBy"
-                defaultValue={customer?.referredBy ?? ""}
+                defaultValue={customer?.referredBy || "None"}
                 className={fieldClass}
                 placeholder="Staff member or external referrer"
               />
