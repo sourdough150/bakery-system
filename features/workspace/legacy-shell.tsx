@@ -8,7 +8,11 @@ import NotificationCenter from "@/components/notification-center";
 import { approvalInboxQueryKeys, useApprovalInbox } from "@/lib/approval-inbox-queries";
 import { initials, navGroups } from "@/lib/erp";
 import { canAccessSection } from "@/lib/authorization";
-import { getOrderAttentionCount, UserAccount } from "@/lib/user-api";
+import {
+  getOrderAttentionCount,
+  getWebsiteCommunicationUnreadCount,
+  UserAccount,
+} from "@/lib/user-api";
 
 export const iconMap = Icons as unknown as Record<
   string,
@@ -55,8 +59,16 @@ export function Sidebar({
     staleTime: 15_000,
     refetchInterval: 30_000,
   });
+  const communicationsUnreadQuery = useQuery({
+    queryKey: ["website-communications", "unread-count"],
+    queryFn: () => getWebsiteCommunicationUnreadCount(),
+    enabled: canAccessSection(currentUser.roles, "Communications"),
+    staleTime: 15_000,
+    refetchInterval: 30_000,
+  });
   const approvalInProgressCount = approvalInboxQuery.data?.counts.inProgress;
   const orderAttentionCount = orderAttentionQuery.data;
+  const communicationsUnreadCount = communicationsUnreadQuery.data;
   const visibleNavGroups = navGroups
     .map((group) => ({
       ...group,
@@ -134,10 +146,10 @@ export function Sidebar({
                   <button
                     key={item.label}
                     title={collapsed
-                      ? `${item.label}${comingSoon ? " (coming soon!)" : ""}${item.label === "Approvals" && approvalInProgressCount !== undefined ? ` · ${approvalInProgressCount} in progress` : ""}${item.label === "Orders" && orderAttentionCount !== undefined ? ` · ${orderAttentionCount} awaiting attention` : ""}`
+                      ? `${item.label}${comingSoon ? " (coming soon!)" : ""}${item.label === "Approvals" && approvalInProgressCount !== undefined ? ` · ${approvalInProgressCount} in progress` : ""}${item.label === "Orders" && orderAttentionCount !== undefined ? ` · ${orderAttentionCount} awaiting attention` : ""}${item.label === "Communications" && communicationsUnreadCount !== undefined ? ` · ${communicationsUnreadCount} unread` : ""}`
                       : undefined}
                     aria-label={
-                      `${comingSoon ? `${item.label} (coming soon!)` : item.label}${item.label === "Approvals" && approvalInProgressCount !== undefined ? `, ${approvalInProgressCount} in progress` : item.label === "Approvals" && approvalInboxQuery.isError ? ", in-progress count unavailable" : ""}${item.label === "Orders" && orderAttentionCount !== undefined ? `, ${orderAttentionCount} awaiting attention` : item.label === "Orders" && orderAttentionQuery.isError ? ", awaiting-attention count unavailable" : ""}`
+                      `${comingSoon ? `${item.label} (coming soon!)` : item.label}${item.label === "Approvals" && approvalInProgressCount !== undefined ? `, ${approvalInProgressCount} in progress` : item.label === "Approvals" && approvalInboxQuery.isError ? ", in-progress count unavailable" : ""}${item.label === "Orders" && orderAttentionCount !== undefined ? `, ${orderAttentionCount} awaiting attention` : item.label === "Orders" && orderAttentionQuery.isError ? ", awaiting-attention count unavailable" : ""}${item.label === "Communications" && communicationsUnreadCount !== undefined ? `, ${communicationsUnreadCount} unread` : item.label === "Communications" && communicationsUnreadQuery.isError ? ", unread count unavailable" : ""}`
                     }
                     disabled={comingSoon}
                     onClick={() => {
@@ -146,6 +158,9 @@ export function Sidebar({
                       }
                       if (item.label === "Orders") {
                         void queryClient.invalidateQueries({ queryKey: ["orders", "attention-count"] });
+                      }
+                      if (item.label === "Communications") {
+                        void queryClient.invalidateQueries({ queryKey: ["website-communications", "unread-count"] });
                       }
                       setActive(item.label);
                     }}
@@ -164,7 +179,7 @@ export function Sidebar({
                         )}
                       </span>
                     )}
-                    {(item.label === "Approvals" || item.label === "Orders" && canReadSales) && (
+                    {(item.label === "Approvals" || item.label === "Orders" && canReadSales || item.label === "Communications") && (
                       <span
                         aria-hidden="true"
                         className={`ml-auto shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-semibold tabular-nums ${active === item.label ? "bg-violet-100 text-violet-800" : "bg-slate-100 text-slate-600"} ${collapsed ? "absolute right-1 top-0.5 min-w-4 px-1 text-center text-[9px]" : ""}`}
@@ -173,9 +188,13 @@ export function Sidebar({
                           ? approvalInProgressCount === undefined
                             ? approvalInboxQuery.isError ? "!" : "…"
                             : approvalInProgressCount > 99 ? "99+" : approvalInProgressCount
-                          : orderAttentionCount === undefined
+                          : item.label === "Orders"
+                            ? orderAttentionCount === undefined
                             ? orderAttentionQuery.isError ? "!" : "…"
-                            : orderAttentionCount > 99 ? "99+" : orderAttentionCount}
+                            : orderAttentionCount > 99 ? "99+" : orderAttentionCount
+                            : communicationsUnreadCount === undefined
+                              ? communicationsUnreadQuery.isError ? "!" : "…"
+                              : communicationsUnreadCount > 99 ? "99+" : communicationsUnreadCount}
                       </span>
                     )}
                     {!collapsed && active === item.label && (

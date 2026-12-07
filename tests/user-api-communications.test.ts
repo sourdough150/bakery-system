@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  getWebsiteCommunicationUnreadCount,
   getWebsiteConversationAttachmentDownload,
   listWebsiteConversations,
   syncResendInboxMessages,
@@ -26,6 +27,19 @@ describe("communications API client", () => {
 
     expect(fetchMock.mock.calls[0][0]).toContain(
       "/website-communications/messages?inbox=orders&page=1",
+    );
+  });
+
+  it("counts unread conversations in the requested inbox", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      jsonResponse({ items: [], page: 1, limit: 1, total: 7 }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(getWebsiteCommunicationUnreadCount("sales")).resolves.toBe(7);
+
+    expect(fetchMock.mock.calls[0][0]).toContain(
+      "/website-communications/messages?inbox=sales&page=1&limit=1&unread=true",
     );
   });
 

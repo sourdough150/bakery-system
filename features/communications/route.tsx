@@ -27,11 +27,12 @@ import {
   X,
 } from "lucide-react";
 import { hasAnyDepartmentRole } from "@/lib/authorization";
+import { useQueryClient } from "@tanstack/react-query";
 import {
   addWebsiteConversationNote,
   createNewsletterCampaign,
   deleteNewsletterSubscriber,
-  getWebsiteCommunicationSummary,
+  getWebsiteCommunicationUnreadCount,
   getWebsiteConversationAttachmentDownload,
   getWebsiteConversation,
   listMessageAssignees,
@@ -157,10 +158,10 @@ export default function WebsiteCommunicationsRoute() {
     "Sales Manager",
     "Marketing Manager",
   ]);
-  const availableInboxes: WebsiteInboxKey[] = [
+  const availableInboxes = useMemo<WebsiteInboxKey[]>(() => [
     ...(isSuperAdmin || isGeneralManager ? ["info" as const] : []),
     ...(hasOperationalInboxAccess ? ["orders" as const, "sales" as const] : []),
-  ];
+  ], [hasOperationalInboxAccess, isGeneralManager, isSuperAdmin]);
   const canManageMessages = hasAnyDepartmentRole(currentUser.roles, [
     "Admin",
     "General Manager",
@@ -238,6 +239,7 @@ function MessagesWorkspace({
   onError: (message: string) => void;
   availableInboxes: WebsiteInboxKey[];
 }) {
+  const queryClient = useQueryClient();
   const [items, setItems] = useState<WebsiteConversation[]>([]);
   const [selectedId, setSelectedId] = useState("");
   const [selected, setSelected] = useState<WebsiteConversation | null>(null);
@@ -247,9 +249,7 @@ function MessagesWorkspace({
   const [page, setPage] = useState(1);
   const [total, setTotal] = useState(0);
   const [inboxFilter, setInboxFilter] = useState<WebsiteInboxKey | "all">("all");
-  const [inboxCounts, setInboxCounts] = useState<
-    Partial<Record<WebsiteInboxKey, { total: number; unread: number }>>
-  >({});
+  const [inboxCounts, setInboxCounts] = useState<Partial<Record<WebsiteInboxKey, number>>>({});
   const [summaryRefresh, setSummaryRefresh] = useState(0);
   const [statusFilter, setStatusFilter] = useState("all");
   const [typeFilter, setTypeFilter] = useState("all");
@@ -266,6 +266,7 @@ function MessagesWorkspace({
   const [composer, setComposer] = useState<"reply" | "note">("reply");
   const [messageText, setMessageText] = useState("");
   const [sending, setSending] = useState(false);
+  const [retryingMessageId, setRetryingMessageId] = useState("");
   const [downloadingAttachment, setDownloadingAttachment] = useState("");
   const mobileCloseButtonRef = useRef<HTMLButtonElement>(null);
   const mobilePreviousFocusRef = useRef<HTMLElement | null>(null);
@@ -279,7 +280,10 @@ function MessagesWorkspace({
     setSyncing(true);
     syncResendInboxMessages(inboxFilter)
       .then(() => {
-        if (active) setRefresh((value) => value + 1);
+        if (active) {
+          setRefresh((value) => value + 1);
+          void queryClient.invalidateQueries({ queryKey: ["website-communications", "unread-count"] });
+        }
       })
       .catch((reason: unknown) => {
         if (active) onError(errorText(reason, "Could not sync Resend inbox messages."));
@@ -288,7 +292,7 @@ function MessagesWorkspace({
         if (active) setSyncing(false);
       });
     return () => { active = false; };
-  }, [inboxFilter, onError, syncTrigger]);
+  }, [inboxFilter, onError, queryClient, syncTrigger]);
 
   useEffect(() => {
     let active = true;
@@ -326,17 +330,24 @@ function MessagesWorkspace({
 
   useEffect(() => {
     let active = true;
-    getWebsiteCommunicationSummary()
-      .then(({ messages }) => {
+    Promise.all(availableInboxes.map(async (inbox) => ({
+      inbox,
+      unread: await getWebsiteCommunicationUnreadCount(inbox),
+    })))
+      .then((counts) => {
         if (active) {
-          setInboxCounts(messages.inboxes);
+          const nextCounts: Partial<Record<WebsiteInboxKey, number>> = {};
+          counts.forEach(({ inbox, unread }) => {
+            nextCounts[inbox] = unread;
+          });
+          setInboxCounts(nextCounts);
         }
       })
       .catch((reason: unknown) => {
         if (active) onError(errorText(reason, "Could not load inbox counts."));
       });
     return () => { active = false; };
-  }, [onError, refresh, summaryRefresh]);
+  }, [availableInboxes, onError, refresh, summaryRefresh]);
 
   useEffect(() => {
     let active = true;
@@ -366,6 +377,7 @@ function MessagesWorkspace({
             recordId(item) === selectedId ? { ...item, unread: false } : item,
           ));
           setSummaryRefresh((value) => value + 1);
+          void queryClient.invalidateQueries({ queryKey: ["website-communications", "unread-count"] });
         }
       })
       .catch((reason: unknown) => {
@@ -373,7 +385,7 @@ function MessagesWorkspace({
       })
       .finally(() => { if (active) setSelectedLoading(false); });
     return () => { active = false; };
-  }, [onError, selectedId, refresh]);
+  }, [onError, queryClient, selectedId, refresh]);
 
   useEffect(() => {
     if (!mobileDetailOpen) return;
@@ -425,7 +437,7 @@ function MessagesWorkspace({
     [items],
   );
   const allUnreadCount = availableInboxes.reduce(
-    (count, inbox) => count + (inboxCounts[inbox]?.unread || 0),
+    (count, inbox) => count + (inboxCounts[inbox] || 0),
     0,
   );
   const inboxTabs: Array<{ key: WebsiteInboxKey | "all"; label: string; unread: number }> = [
@@ -433,7 +445,7 @@ function MessagesWorkspace({
     ...availableInboxes.map((inbox) => ({
       key: inbox,
       label: inbox === "info" ? "Info" : inbox === "orders" ? "Orders" : "Sales",
-      unread: inboxCounts[inbox]?.unread || 0,
+      unread: inboxCounts[inbox] || 0,
     })),
   ];
   const canReplyToSelected = Boolean(
@@ -534,7 +546,8 @@ function MessagesWorkspace({
   }
 
   async function retryReply(messageId: string) {
-    if (!selected) return;
+    if (!selected || retryingMessageId) return;
+    setRetryingMessageId(messageId);
     try {
       onError("");
       const { conversation } = await retryWebsiteConversationReply(recordId(selected), messageId);
@@ -543,6 +556,8 @@ function MessagesWorkspace({
     } catch (reason) {
       onError(errorText(reason, "The email reply could not be retried."));
       setRefresh((value) => value + 1);
+    } finally {
+      setRetryingMessageId("");
     }
   }
 
@@ -817,7 +832,7 @@ function MessagesWorkspace({
                     {message.direction === "outbound" && message.deliveryStatus === "failed" && (
                       <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">
                         <span>Email failed: {message.deliveryError || "Delivery was not confirmed."}</span>
-                        <button type="button" onClick={() => void retryReply(message._id)} className="font-semibold underline">Retry</button>
+                        <button type="button" disabled={retryingMessageId === message._id} onClick={() => void retryReply(message._id)} className="font-semibold underline disabled:cursor-wait disabled:opacity-60">{retryingMessageId === message._id ? "Retrying…" : "Retry"}</button>
                       </div>
                     )}
                   </article>

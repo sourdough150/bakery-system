@@ -4317,6 +4317,18 @@ export function listWebsiteConversations(filters: CommunicationsListFilters = {}
   }>(`/website-communications/messages${query}`);
 }
 
+export async function getWebsiteCommunicationUnreadCount(
+  inbox: WebsiteInboxKey | "all" = "all",
+) {
+  const { total } = await listWebsiteConversations({
+    inbox,
+    page: 1,
+    limit: 1,
+    unread: true,
+  });
+  return total;
+}
+
 export function syncResendInboxMessages(inbox: WebsiteInboxKey | "all" = "all") {
   return request<{
     sync: {
