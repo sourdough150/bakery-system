@@ -47,13 +47,6 @@ function saleReceiptAmounts(receipt: ManagedReceipt) {
   }
 }
 
-function saleOutstandingBalance(receipt: ManagedReceipt) {
-  const total = receipt.total ?? receipt.amount
-  const paid = receipt.paidAmount
-    ?? (receipt.payments || []).reduce((sum, payment) => sum + payment.amount, 0)
-  return Math.max(0, receipt.balance ?? total - paid)
-}
-
 function receiptHtml(
   receipt: ManagedReceipt,
   mobileMoneyPayments: MobileMoneyPaymentSettings,
@@ -62,7 +55,6 @@ function receiptHtml(
   const saleAmounts = receipt.kind === 'sale' ? saleReceiptAmounts(receipt) : undefined
   const paymentOptions = activeMobileMoneyPaymentOptions(mobileMoneyPayments)
   const showPaymentInstructions = receipt.kind === 'sale'
-    && saleOutstandingBalance(receipt) > 0
     && paymentOptions.length > 0
   const lines = receipt.kind === 'sale'
     ? (receipt.lines.length
@@ -155,7 +147,6 @@ async function downloadReceipts(
   const paymentOptions = activeMobileMoneyPaymentOptions(mobileMoneyPayments)
   const hasPaymentInstructions = (receipt: ManagedReceipt) =>
     receipt.kind === 'sale'
-    && saleOutstandingBalance(receipt) > 0
     && paymentOptions.length > 0
   const pageHeight = (receipt: ManagedReceipt) => Math.max(
     170,
@@ -324,7 +315,6 @@ export default function ReceiptManagementPage({
   const selectedSaleAmounts = selected?.kind === 'sale' ? saleReceiptAmounts(selected) : undefined
   const paymentOptions = activeMobileMoneyPaymentOptions(mobileMoneyPayments)
   const showSelectedPaymentInstructions = selected?.kind === 'sale'
-    && saleOutstandingBalance(selected) > 0
     && paymentOptions.length > 0
 
   useEffect(() => {

@@ -98,7 +98,7 @@ function SaleReceipt({
   const paidAmount = sale.paidAmount ?? sum(payments.map((payment) => payment.amount))
   const balance = Math.max(0, sale.total - paidAmount)
   const mobileMoneyOptions = activeMobileMoneyPaymentOptions(mobileMoneyPayments)
-  const showMobileMoneyInstructions = balance > 0 && mobileMoneyOptions.length > 0
+  const showMobileMoneyInstructions = mobileMoneyOptions.length > 0
 
   const downloadPdf = async () => {
     setDownloading(true)

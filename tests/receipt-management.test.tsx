@@ -139,7 +139,7 @@ describe('receipt management page', () => {
     expect(await screen.findByRole('heading', { name: 'Sales receipt' })).toBeTruthy()
   })
 
-  it('only shows active payment methods on outstanding invoices', async () => {
+  it('shows only active payment methods on invoices', async () => {
     renderPage({
       mtnMomo: { paymentNumber: '+256 700 000 000', merchantCode: '', active: false },
       airtelMoney: { paymentNumber: '+256 750 000 000', merchantCode: '', active: true },
@@ -151,6 +151,21 @@ describe('receipt management page', () => {
   })
 
   it('includes current active payment instructions in printed invoices', async () => {
+    receiptApi.listManagedReceipts.mockResolvedValue({
+      receipts: [{
+        ...saleReceipt,
+        paidAmount: 48000,
+        balance: 0,
+        payments: [{
+          receiptNumber: 'CPR-2026-000009',
+          date: '2026-10-24',
+          amount: 48000,
+          method: 'Cash',
+        }],
+      }],
+      nextCursor: null,
+      stats: { count: 1, totalAmount: 48000, totalPaid: 48000, outstanding: 0 },
+    })
     const popup = {
       document: {
         open: vi.fn(),
@@ -178,9 +193,19 @@ describe('receipt management page', () => {
     openPopup.mockRestore()
   })
 
-  it('hides payment instructions when a sale is fully paid', async () => {
+  it('shows active payment instructions on fully paid sales regardless of payment method', async () => {
     receiptApi.listManagedReceipts.mockResolvedValue({
-      receipts: [{ ...saleReceipt, paidAmount: 48000, balance: 0 }],
+      receipts: [{
+        ...saleReceipt,
+        paidAmount: 48000,
+        balance: 0,
+        payments: [{
+          receiptNumber: 'CPR-2026-000009',
+          date: '2026-10-24',
+          amount: 48000,
+          method: 'Cash',
+        }],
+      }],
       nextCursor: null,
       stats: { count: 1, totalAmount: 48000, totalPaid: 48000, outstanding: 0 },
     })
@@ -188,7 +213,7 @@ describe('receipt management page', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: 'View SAL-2026-000001' }))
     expect(await screen.findByRole('heading', { name: 'Invoice' })).toBeTruthy()
-    expect(screen.queryByRole('region', { name: 'Mobile Money payment options' })).toBeNull()
+    expect(screen.getByRole('region', { name: 'Mobile Money payment options' })).toBeTruthy()
   })
 
   it('opens the export options in a compact menu and dismisses it on outside click', async () => {

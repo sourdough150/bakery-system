@@ -397,8 +397,16 @@ describe('sales stock guard', () => {
 
   it('shows a receipt action for a fully paid sale', async () => {
     const sale = creditSale()
+    const seed = cloneSeed()
     const state = {
-      ...cloneSeed(),
+      ...seed,
+      companyProfile: {
+        ...seed.companyProfile,
+        mobileMoneyPayments: {
+          mtnMomo: { paymentNumber: '+256 700 000 000', merchantCode: 'MTN-123', active: true },
+          airtelMoney: { paymentNumber: '', merchantCode: '', active: false },
+        },
+      },
       sales: [sale],
       payments: [{
         id: 'payment-credit-sale-2',
@@ -411,8 +419,9 @@ describe('sales stock guard', () => {
     }
 
     renderSales('sales', state)
-    expect(await screen.findByRole('button', { name: `View receipt ${sale.reference}` })).toBeTruthy()
+    fireEvent.click(await screen.findByRole('button', { name: `View receipt ${sale.reference}` }))
     expect(screen.queryByRole('button', { name: `View invoice ${sale.reference}` })).toBeNull()
+    expect(await screen.findByRole('region', { name: 'Mobile Money payment options' })).toBeTruthy()
   })
 
   it('shows the receipt action for a fully paid credit sale', async () => {

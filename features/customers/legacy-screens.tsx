@@ -459,15 +459,15 @@ export function CustomerManagementPage({
       </div>
 
       <section className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
-        <div className="flex flex-col gap-3 border-b border-slate-100 p-3 sm:p-4 xl:flex-row xl:items-center xl:justify-between">
-          <div className="grid min-w-0 flex-1 grid-cols-2 gap-2 xl:flex xl:flex-wrap">
-            <label className="col-span-2 flex min-h-10 min-w-0 items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 sm:col-span-1 xl:max-w-sm xl:flex-1">
+        <div className="flex flex-row flex-wrap items-center gap-2 border-b border-slate-100 p-3 sm:p-4">
+          <div className="flex min-w-0 flex-[1_1_700px] flex-row flex-wrap items-center gap-2">
+            <label className="flex min-h-10 min-w-[220px] flex-[2_1_260px] items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
               <Search className="size-4 shrink-0 text-slate-400" />
               <input
                 aria-label="Search customers"
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
-                className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-slate-400 xl:text-xs"
+                className="min-w-0 flex-1 bg-transparent text-xs outline-none placeholder:text-slate-400"
                 placeholder="Name, ID, contact, location or transaction"
               />
             </label>
@@ -475,7 +475,7 @@ export function CustomerManagementPage({
               aria-label="Filter by customer type"
               value={typeFilter}
               onChange={(event) => setTypeFilter(event.target.value)}
-              className="min-h-10 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-600"
+              className="h-10 min-w-[130px] flex-[1_1_140px] rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-600"
             >
               <option>All types</option>
               {types.map((type) => (
@@ -486,7 +486,7 @@ export function CustomerManagementPage({
               aria-label="Filter by account status"
               value={statusFilter}
               onChange={(event) => setStatusFilter(event.target.value)}
-              className="min-h-10 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-600"
+              className="h-10 min-w-[130px] flex-[1_1_140px] rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-600"
             >
               <option>All statuses</option>
               <option>Active</option>
@@ -499,7 +499,7 @@ export function CustomerManagementPage({
                 aria-label="Filter by region"
                 value={regionFilter}
                 onChange={(event) => setRegionFilter(event.target.value)}
-                className="min-h-10 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-600"
+                className="h-10 min-w-[130px] flex-[1_1_140px] rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-600"
               >
                 <option>All regions</option>
                 {regions.map((region) => (
@@ -512,7 +512,7 @@ export function CustomerManagementPage({
                 aria-label="Filter by district"
                 value={districtFilter}
                 onChange={(event) => setDistrictFilter(event.target.value)}
-                className="min-h-10 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-600"
+                className="h-10 min-w-[130px] flex-[1_1_140px] rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-600"
               >
                 <option>All districts</option>
                 {districts.map((district) => (
@@ -525,7 +525,7 @@ export function CustomerManagementPage({
                 aria-label="Filter by referrer"
                 value={referrerFilter}
                 onChange={(event) => setReferrerFilter(event.target.value)}
-                className="min-h-10 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-600"
+                className="h-10 min-w-[130px] flex-[1_1_140px] rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-600"
               >
                 <option>All referrers</option>
                 {referrers.map((referrer) => (
@@ -534,7 +534,7 @@ export function CustomerManagementPage({
               </select>
             )}
           </div>
-          <label className="flex min-h-10 items-center justify-between gap-2 text-xs font-medium text-slate-500 xl:justify-start">
+          <label className="flex min-h-10 flex-[0_1_220px] items-center gap-2 text-xs font-medium text-slate-500">
             Revenue period
             <select
               aria-label="Revenue period"
@@ -542,7 +542,7 @@ export function CustomerManagementPage({
               onChange={(event) =>
                 setPeriod(event.target.value as typeof period)
               }
-              className="min-h-10 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-600"
+              className="h-10 min-w-0 flex-1 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-600"
             >
               <option value="month">This month</option>
               <option value="year">This year</option>
