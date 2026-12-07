@@ -199,6 +199,24 @@ describe('sales stock guard', () => {
     await waitFor(() => expect((submit as HTMLButtonElement).disabled).toBe(false))
   })
 
+  it('adds a new product entry above existing sale lines', async () => {
+    salesApi.listBakeryOrderCatalog.mockResolvedValue([{ ...product, availableQuantity: 5 }])
+    renderSales()
+    fireEvent.click(screen.getByRole('button', { name: /add sale/i }))
+    await screen.findByRole('dialog', { name: 'Record sale' })
+
+    const firstPicker = screen.getByRole('combobox', { name: 'Bakery product' })
+    fireEvent.focus(firstPicker)
+    fireEvent.change(firstPicker, { target: { value: 'SD-LOAF' } })
+    fireEvent.click(await screen.findByRole('option', { name: /Sourdough loaf · SD-LOAF/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Add product' }))
+
+    const productPickers = screen.getAllByRole('combobox', { name: 'Bakery product' }) as HTMLInputElement[]
+    expect(productPickers).toHaveLength(2)
+    expect(productPickers[0].value).toBe('')
+    expect(productPickers[1].value).toContain('Sourdough loaf · SD-LOAF')
+  })
+
   it('defaults to Pickup and submits an editable delivery fee and address in the total', async () => {
     salesApi.listBakeryOrderCatalog.mockResolvedValue([{ ...product, availableQuantity: 5 }])
     salesApi.createSale.mockResolvedValue({
