@@ -4218,6 +4218,9 @@ export type WebsiteConversation = {
     to: string;
     subject: string;
     text: string;
+    providerEmailId?: string;
+    providerThreadEmailId?: string;
+    providerSentEmailId?: string;
     senderUserId?: string;
     deliveryStatus: "not_applicable" | "pending" | "sent" | "failed";
     deliveryError: string;
