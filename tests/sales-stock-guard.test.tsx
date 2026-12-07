@@ -352,11 +352,89 @@ describe('sales stock guard', () => {
 
     const menu = screen.getByRole('menu', { name: `Actions for credit sale ${sale.reference}` })
     expect(menu).toBeTruthy()
-    expect(screen.getByRole('menuitem', { name: 'View receipt' })).toBeTruthy()
+    expect(screen.getByRole('menuitem', { name: 'View invoice' })).toBeTruthy()
     expect(screen.getByRole('menuitem', { name: 'Review credit details' })).toBeTruthy()
     expect(screen.getByRole('menuitem', { name: 'Record payment' })).toBeTruthy()
 
     fireEvent.pointerDown(document.body)
     await waitFor(() => expect(screen.queryByRole('menu', { name: `Actions for credit sale ${sale.reference}` })).toBeNull())
+  })
+
+  it('titles a credit sale receipt as an invoice', async () => {
+    const sale = creditSale()
+    const seed = cloneSeed()
+    const state = {
+      ...seed,
+      companyProfile: {
+        ...seed.companyProfile,
+        mobileMoneyPayments: {
+          mtnMomo: { paymentNumber: '+256 700 000 000', merchantCode: 'MTN-123', active: true },
+          airtelMoney: { paymentNumber: '+256 750 000 000', merchantCode: '', active: true },
+        },
+      },
+      sales: [sale],
+    }
+    renderSales('credit', state)
+
+    fireEvent.click(await screen.findByRole('button', { name: `Actions for credit sale ${sale.reference}` }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'View invoice' }))
+
+    expect(await screen.findByRole('heading', { name: 'Invoice' })).toBeTruthy()
+    expect(screen.getByRole('region', { name: 'Mobile Money payment options' })).toBeTruthy()
+    const printReceipt = document.querySelector('.sale-receipt-print')
+    expect(printReceipt?.textContent).toContain('+256 700 000 000')
+    expect(printReceipt?.textContent).toContain('After making payment, please call to confirm it was received and approved.')
+  })
+
+  it('shows an invoice action for an unpaid sale', async () => {
+    const sale = creditSale()
+    const state = { ...cloneSeed(), sales: [sale] }
+
+    renderSales('sales', state)
+    expect(await screen.findByRole('button', { name: `View invoice ${sale.reference}` })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: `View receipt ${sale.reference}` })).toBeNull()
+  })
+
+  it('shows a receipt action for a fully paid sale', async () => {
+    const sale = creditSale()
+    const state = {
+      ...cloneSeed(),
+      sales: [sale],
+      payments: [{
+        id: 'payment-credit-sale-2',
+        saleId: sale.id,
+        amount: sale.total,
+        date: sale.date,
+        method: 'Cash' as const,
+        recordedAt: sale.date,
+      }],
+    }
+
+    renderSales('sales', state)
+    expect(await screen.findByRole('button', { name: `View receipt ${sale.reference}` })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: `View invoice ${sale.reference}` })).toBeNull()
+  })
+
+  it('shows the receipt action for a fully paid credit sale', async () => {
+    const sale = creditSale()
+    const state = {
+      ...cloneSeed(),
+      sales: [sale],
+      payments: [{
+        id: 'payment-credit-sale-1',
+        saleId: sale.id,
+        amount: sale.total,
+        date: sale.date,
+        method: 'Cash' as const,
+        recordedAt: sale.date,
+      }],
+    }
+
+    renderSales('credit', state)
+    fireEvent.click(screen.getByRole('button', { name: /Settled/ }))
+    fireEvent.click(await screen.findByRole('button', { name: `Actions for credit sale ${sale.reference}` }))
+
+    expect(screen.getByRole('menuitem', { name: 'View receipt' })).toBeTruthy()
+    expect(screen.queryByRole('menuitem', { name: 'View invoice' })).toBeNull()
   })
 })

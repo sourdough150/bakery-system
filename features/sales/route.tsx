@@ -48,7 +48,7 @@ export function SalesRoute({ mode }: { mode: "sales" | "credit" }) {
 }
 
 export function ReceiptsRoute() {
-  const { salesCanRead, companyName, companyLogoUrl } = useWorkspace();
+  const { salesCanRead, companyName, companyLogoUrl, state } = useWorkspace();
   if (!salesCanRead) {
     return (
       <section
@@ -63,6 +63,7 @@ export function ReceiptsRoute() {
     <ReceiptManagementPage
       companyName={companyName}
       companyLogoUrl={companyLogoUrl}
+      mobileMoneyPayments={state.companyProfile.mobileMoneyPayments}
     />
   );
 }

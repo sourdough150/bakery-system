@@ -3,7 +3,7 @@
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ChevronDown, Download, Ellipsis, Eye, Plus, Printer, Search, X } from 'lucide-react'
-import { createId, exportCsv, formatDate, money, paidAmountForSale, paymentStateForSale, sum, type ErpState, type Sale, type SalePayment } from '@/lib/erp'
+import { activeMobileMoneyPaymentOptions, createId, exportCsv, formatDate, MOBILE_MONEY_CONFIRMATION_NOTE, money, paidAmountForSale, paymentStateForSale, sum, type ErpState, type MobileMoneyPaymentSettings, type Sale, type SalePayment } from '@/lib/erp'
 import { ApiError, confirmOrder, createSale, getCreditCustomerStatement, getCreditReminderSettings, listBakeryOrderCatalog, listOrders, listSalesOwners, recordSalePayment, updateCreditReminderSettings, updateCreditSale, type UserAccount } from '@/lib/user-api'
 
 type Props = {
@@ -61,11 +61,13 @@ function SaleReceipt({
   sale,
   companyName,
   companyLogoUrl,
+  mobileMoneyPayments,
   onClose,
 }: {
   sale: Sale
   companyName: string
   companyLogoUrl: string
+  mobileMoneyPayments: MobileMoneyPaymentSettings
   onClose: () => void
 }) {
   const [downloadError, setDownloadError] = useState('')
@@ -92,6 +94,11 @@ function SaleReceipt({
   }]
   const showDeliveryFee = sale.fulfilmentMethod === 'Delivery' || deliveryFee > 0
   const fulfilmentLabel = sale.fulfilmentMethod || 'Not recorded'
+  const receiptTitle = sale.paymentTerms === 'Credit' ? 'Invoice' : 'Sales receipt'
+  const paidAmount = sale.paidAmount ?? sum(payments.map((payment) => payment.amount))
+  const balance = Math.max(0, sale.total - paidAmount)
+  const mobileMoneyOptions = activeMobileMoneyPaymentOptions(mobileMoneyPayments)
+  const showMobileMoneyInstructions = balance > 0 && mobileMoneyOptions.length > 0
 
   const downloadPdf = async () => {
     setDownloading(true)
@@ -134,7 +141,7 @@ function SaleReceipt({
       pdf.setFontSize(11)
       pdf.text(`Sale / Receipt No. ${sale.receiptNumber || sale.reference}`, 196, 18, { align: 'right' })
       pdf.setFontSize(18)
-      pdf.text('SALES RECEIPT', 14, y + 7)
+      pdf.text(receiptTitle.toUpperCase(), 14, y + 7)
       y += 14
       pdf.setFont('helvetica', 'normal')
       pdf.setFontSize(10)
@@ -170,7 +177,16 @@ function SaleReceipt({
       }
       pdf.line(14, y, 196, y)
       y += 8
-      const summaryHeight = 36 + (sale.deliveryAddress ? Math.ceil(sale.deliveryAddress.length / 90) * 5 : 0) + payments.length * 5
+      const instructionLines = mobileMoneyOptions.map((option) =>
+        `${option.provider}: ${option.paymentNumber}${option.merchantCode ? ` · Merchant code: ${option.merchantCode}` : ''}`,
+      )
+      const instructionNoteLines = pdf.splitTextToSize(MOBILE_MONEY_CONFIRMATION_NOTE, 180) as string[]
+      const instructionHeight = showMobileMoneyInstructions
+        ? 12 + instructionLines.reduce((height, line) =>
+          height + Math.max(5, (pdf.splitTextToSize(line, 180) as string[]).length * 4.5), 0)
+          + instructionNoteLines.length * 4.5
+        : 0
+      const summaryHeight = 36 + (sale.deliveryAddress ? Math.ceil(sale.deliveryAddress.length / 90) * 5 : 0) + payments.length * 5 + instructionHeight
       if (y + summaryHeight > 275) {
         pdf.addPage()
         y = 18
@@ -199,13 +215,29 @@ function SaleReceipt({
       pdf.setFont('helvetica', 'normal')
       pdf.text(`Payment terms: ${sale.paymentTerms || 'Same-day'}`, 14, y)
       y += 6
-      pdf.text(`Paid: ${money(sale.paidAmount ?? sum(payments.map((payment) => payment.amount)))}`, 14, y)
+      pdf.text(`Paid: ${money(paidAmount)}`, 14, y)
       y += 6
-      pdf.text(`Balance: ${money(Math.max(0, sale.total - (sale.paidAmount ?? sum(payments.map((payment) => payment.amount)))) )}`, 14, y)
+      pdf.text(`Balance: ${money(balance)}`, 14, y)
       y += 9
       for (const payment of payments) {
         pdf.text(`${formatDate(payment.date)} · ${payment.method}${payment.txnID ? ` · ${payment.txnID}` : ''}: ${money(payment.amount)}`, 14, y)
         y += 5
+      }
+      if (showMobileMoneyInstructions) {
+        y += 2
+        pdf.setFont('helvetica', 'bold')
+        pdf.setFontSize(9)
+        pdf.text('Mobile Money payment options', 14, y)
+        y += 5
+        pdf.setFont('helvetica', 'normal')
+        for (const line of instructionLines) {
+          const wrapped = pdf.splitTextToSize(line, 180) as string[]
+          pdf.text(wrapped, 14, y)
+          y += Math.max(5, wrapped.length * 4.5)
+        }
+        const noteLines = pdf.splitTextToSize(MOBILE_MONEY_CONFIRMATION_NOTE, 180) as string[]
+        pdf.text(noteLines, 14, y)
+        y += Math.max(5, noteLines.length * 4.5)
       }
       y += 10
       if (y + 24 > 282) {
@@ -236,7 +268,7 @@ function SaleReceipt({
       <section role="dialog" aria-modal="true" aria-labelledby="sale-receipt-title" className="max-h-[92vh] w-full max-w-2xl overflow-y-auto rounded-xl bg-white shadow-2xl">
         <header className="flex items-start justify-between border-b border-slate-100 px-5 py-4">
           <div>
-            <h2 id="sale-receipt-title" className="text-base font-bold">Sale receipt</h2>
+            <h2 id="sale-receipt-title" className="text-base font-bold">{receiptTitle}</h2>
             <p className="mt-1 text-xs text-slate-500">{sale.receiptNumber || sale.reference}</p>
           </div>
           <button type="button" aria-label="Close receipt" onClick={onClose} className="rounded-md p-1.5 text-slate-400 hover:bg-slate-100"><X className="size-4" /></button>
@@ -278,6 +310,14 @@ function SaleReceipt({
           </div>
           <div className="mt-4 text-xs text-slate-500">Terms: {sale.paymentTerms || 'Same-day'}</div>
           {payments.length > 0 && <div className="mt-3"><h3 className="text-[10px] font-bold uppercase text-slate-400">Payments</h3>{payments.map((payment) => <div key={payment.id} className="mt-1 flex justify-between gap-3 text-xs"><span>{formatDate(payment.date)} · {payment.method}{payment.txnID ? ` · ${payment.txnID}` : ''}</span><span>{money(payment.amount)}</span></div>)}</div>}
+          {showMobileMoneyInstructions && <section aria-label="Mobile Money payment options" className="mt-4 rounded-lg border border-sky-200 bg-sky-50 p-3 text-xs">
+            <h3 className="font-bold text-slate-800">Mobile Money payment options</h3>
+            <div className="mt-2 space-y-2">{mobileMoneyOptions.map((option) => <div key={option.provider}>
+              <p><strong>{option.provider}</strong> · {option.paymentNumber}</p>
+              {option.merchantCode && <p className="text-slate-600">Merchant code: {option.merchantCode}</p>}
+            </div>)}</div>
+            <p className="mt-3 text-slate-600">{MOBILE_MONEY_CONFIRMATION_NOTE}</p>
+          </section>}
           {downloadError && <p role="alert" className="mt-4 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">{downloadError}</p>}
         </div>
         <footer className="flex flex-wrap justify-end gap-2 border-t border-slate-100 px-5 py-4">
@@ -293,7 +333,7 @@ function SaleReceipt({
             </div>
             <div className="receipt-reference text-right"><strong>Sale / Receipt No.</strong><div>{sale.receiptNumber || sale.reference}</div></div>
           </div>
-          <h1>Sales receipt</h1>
+          <h1>{receiptTitle}</h1>
           <div className="receipt-line"><span>Date</span><strong>{formatDate(sale.date)}</strong></div>
           <div className="receipt-line"><span>Customer</span><strong>{buyer.name}</strong></div>
           {buyer.phone && <div className="receipt-line"><span>Phone</span><strong>{buyer.phone}</strong></div>}
@@ -305,9 +345,17 @@ function SaleReceipt({
           <div className="receipt-line"><span>Subtotal</span><strong>{money(subtotal)}</strong></div>
           {showDeliveryFee && <div className="receipt-line"><span>Delivery fee</span><strong>{money(deliveryFee)}</strong></div>}
           <div className="receipt-total"><span>Total</span><strong>{money(sale.total)}</strong></div>
-          <div className="receipt-line"><span>Paid</span><strong>{money(sale.paidAmount ?? sum(payments.map((payment) => payment.amount)))}</strong></div>
-          <div className="receipt-line"><span>Balance</span><strong>{money(Math.max(0, sale.total - (sale.paidAmount ?? sum(payments.map((payment) => payment.amount)))))}</strong></div>
+          <div className="receipt-line"><span>Paid</span><strong>{money(paidAmount)}</strong></div>
+          <div className="receipt-line"><span>Balance</span><strong>{money(balance)}</strong></div>
           {payments.map((payment) => <div key={payment.id} className="receipt-line"><span>{formatDate(payment.date)} · {payment.method}</span><strong>{money(payment.amount)}</strong></div>)}
+          {showMobileMoneyInstructions && <div className="mt-4 rounded border border-slate-300 p-3 text-xs">
+            <strong>Mobile Money payment options</strong>
+            {mobileMoneyOptions.map((option) => <div key={option.provider} className="mt-2">
+              <div>{option.provider} · {option.paymentNumber}</div>
+              {option.merchantCode && <div>Merchant code: {option.merchantCode}</div>}
+            </div>)}
+            <p className="mt-3">{MOBILE_MONEY_CONFIRMATION_NOTE}</p>
+          </div>}
           <p className="receipt-thanks">Thank you for your business.</p>
           <div className="receipt-signoff">
             <div><div className="receipt-signoff-label">Sale made by</div><strong>{sale.createdByName || 'Name not recorded'}</strong></div>
@@ -1163,6 +1211,7 @@ export default function SalesManagementPage({
           {creditSalesForView.map((sale) => {
             const paid = paidAmountForSale(sale.id, state.payments)
             const balance = Math.max(0, sale.total - paid)
+            const receiptActionLabel = balance > 0 ? 'Invoice' : 'Receipt'
             const productNames = sale.lines?.map((line) => `${line.productName} × ${line.packs} ${line.saleUnit || 'unit'}`).join(', ') || sale.product
             return <tr key={sale.id} className="border-t border-slate-100 text-slate-600"><td className="px-4 py-3 font-semibold text-slate-800">{sale.receiptNumber || sale.reference}</td><td className="px-4 py-3">{formatDate(sale.date)}</td>{mode === 'credit' && <td className={`px-4 py-3 ${sale.dueDate && sale.dueDate < todayDate && balance > 0 ? 'font-semibold text-rose-700' : ''}`}>{sale.dueDate ? formatDate(sale.dueDate) : 'Needs review'}</td>}<td className="px-4 py-3">{sale.customer}</td>{mode === 'credit' && <td className="px-4 py-3">{salesOwners.data?.find((owner) => owner.id === sale.assignedTo)?.name || 'Unassigned'}</td>}<td className="max-w-72 truncate px-4 py-3" title={productNames}>{productNames}</td><td className="px-4 py-3 font-semibold">{money(sale.total)}</td><td className="px-4 py-3">{money(paid)} / {money(balance)}</td><td className="px-4 py-3"><span className={`rounded-full px-2 py-1 text-[10px] font-semibold ${balance ? 'bg-amber-50 text-amber-700' : 'bg-emerald-50 text-emerald-700'}`}>{paymentStateForSale(sale, state.payments)}</span></td><td className="px-4 py-3">
               {mode === 'credit' ? <div ref={creditActionMenuFor === sale.id ? creditActionMenuRef : null} className="relative flex justify-end">
@@ -1175,12 +1224,12 @@ export default function SalesManagementPage({
                   className="grid size-8 place-items-center rounded-md border border-slate-200 text-slate-600 hover:bg-slate-50"
                 ><Ellipsis className="size-4" /></button>
                 {creditActionMenuFor === sale.id && <div role="menu" aria-label={`Actions for credit sale ${sale.reference}`} className="absolute right-0 top-full z-30 mt-1 min-w-44 rounded-lg border border-slate-200 bg-white p-1.5 shadow-lg">
-                  <button type="button" role="menuitem" onClick={() => { setCreditActionMenuFor(null); setReceiptSale(sale) }} className="w-full rounded-md px-3 py-2 text-left text-xs font-medium hover:bg-slate-50">View receipt</button>
+                  <button type="button" role="menuitem" onClick={() => { setCreditActionMenuFor(null); setReceiptSale(sale) }} className="w-full rounded-md px-3 py-2 text-left text-xs font-medium hover:bg-slate-50">View {receiptActionLabel.toLowerCase()}</button>
                   {(sale.creditNeedsReview || !sale.dueDate || !sale.assignedTo) && <button type="button" role="menuitem" onClick={() => { setCreditActionMenuFor(null); setReviewSale(sale); setReviewDueDate(sale.dueDate || ''); setReviewOwner(sale.assignedTo || ''); setReviewCustomerId(sale.customerId || ''); setReviewError('') }} className="w-full rounded-md px-3 py-2 text-left text-xs font-medium hover:bg-slate-50">Review credit details</button>}
                   {balance > 0 && <button type="button" role="menuitem" onClick={() => { setCreditActionMenuFor(null); if (paymentKey.current.saleId !== sale.id) paymentKey.current = { saleId: sale.id, value: createId('PAY') }; setPaymentSale(sale); setPaymentDraft({ amount: balance, date: today(), method: 'Cash', txnID: '', note: '' }); setPaymentError('') }} className="w-full rounded-md px-3 py-2 text-left text-xs font-medium hover:bg-slate-50">Record payment</button>}
                 </div>}
               </div> : <div className="flex gap-1">
-                <button type="button" aria-label={`View receipt ${sale.reference}`} onClick={() => setReceiptSale(sale)} className="inline-flex items-center gap-1 rounded border border-slate-200 px-2 py-1.5"><Eye className="size-3.5" /> Receipt</button>
+                <button type="button" aria-label={`View ${receiptActionLabel.toLowerCase()} ${sale.reference}`} onClick={() => setReceiptSale(sale)} className="inline-flex items-center gap-1 rounded border border-slate-200 px-2 py-1.5"><Eye className="size-3.5" /> {receiptActionLabel}</button>
                 {balance > 0 && <button type="button" onClick={() => { if (paymentKey.current.saleId !== sale.id) paymentKey.current = { saleId: sale.id, value: createId('PAY') }; setPaymentSale(sale); setPaymentDraft({ amount: balance, date: today(), method: 'Cash', txnID: '', note: '' }); setPaymentError('') }} className="rounded border border-slate-200 px-2 py-1.5">Record payment</button>}
               </div>}
             </td></tr>
@@ -1249,7 +1298,7 @@ export default function SalesManagementPage({
       {settingsOpen && <div className="fixed inset-0 z-[75] grid place-items-center bg-slate-950/40 p-4"><section role="dialog" aria-modal="true" aria-label="Credit reminder settings" className="w-full max-w-md rounded-xl bg-white p-5 shadow-xl"><h2 className="font-bold">Credit reminder thresholds</h2><p className="mt-1 text-xs text-slate-500">Days are measured in Africa/Kampala calendar time. Use comma-separated whole days.</p><form onSubmit={(event) => { void saveReminderSettings(event) }} className="mt-4 space-y-3"><label className="block text-xs font-semibold">Days before due<input required value={settingsDraft.daysBeforeDue} onChange={(event) => setSettingsDraft({ ...settingsDraft, daysBeforeDue: event.target.value })} className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2" /></label><label className="block text-xs font-semibold">Days overdue for alerts<input required value={settingsDraft.daysAfterDue} onChange={(event) => setSettingsDraft({ ...settingsDraft, daysAfterDue: event.target.value })} className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2" /></label><label className="block text-xs font-semibold">Weekly repeats after escalation (days)<input required type="number" min="1" max="90" value={settingsDraft.repeatOverdueEveryDays} onChange={(event) => setSettingsDraft({ ...settingsDraft, repeatOverdueEveryDays: event.target.value })} className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2" /></label><label className="block text-xs font-semibold">Escalate to General Managers after (days overdue)<input required type="number" min="1" max="365" value={settingsDraft.escalateAfterDays} onChange={(event) => setSettingsDraft({ ...settingsDraft, escalateAfterDays: event.target.value })} className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2" /></label>{settingsError && <p role="alert" className="text-xs text-rose-700">{settingsError}</p>}<div className="flex justify-end gap-2"><button type="button" disabled={settingsSaving} onClick={() => setSettingsOpen(false)} className="rounded border border-slate-200 px-3 py-2 text-xs">Cancel</button><button type="submit" disabled={settingsSaving} className="rounded bg-primary px-3 py-2 text-xs text-primary-foreground">{settingsSaving ? 'Saving…' : 'Save settings'}</button></div></form></section></div>}
       {reviewSale && <div className="fixed inset-0 z-[75] grid place-items-center bg-slate-950/40 p-4"><section role="dialog" aria-modal="true" aria-label="Review credit sale" className="w-full max-w-md rounded-xl bg-white p-5 shadow-xl"><h2 className="font-bold">Review credit sale</h2><p className="mt-1 text-xs text-slate-500">{reviewSale.reference} · {reviewSale.customer}</p><form onSubmit={(event) => { void submitCreditReview(event) }} className="mt-4 space-y-3"><label className="block text-xs font-semibold">Customer<select required disabled={!customersAvailable} value={reviewCustomerId} onChange={(event) => setReviewCustomerId(event.target.value)} className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2"><option value="">Choose customer</option>{state.customers.filter((customer) => customer.status === 'Active').map((customer) => <option key={customer.id} value={customer.id}>{customer.name}</option>)}</select></label>{!customersAvailable && <div className="flex items-center justify-between rounded bg-amber-50 p-2 text-xs text-amber-800"><span>Saved customer data is unavailable.</span><button type="button" onClick={onRetryCustomers} className="font-semibold underline">Retry</button></div>}<label className="block text-xs font-semibold">Due date<input required type="date" value={reviewDueDate} onChange={(event) => setReviewDueDate(event.target.value)} className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2" /></label><label className="block text-xs font-semibold">Assigned owner<select value={reviewOwner} onChange={(event) => setReviewOwner(event.target.value)} className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2"><option value="">Unassigned</option>{salesOwners.data?.map((owner) => <option key={owner.id} value={owner.id}>{owner.name}</option>)}</select></label>{reviewError && <p role="alert" className="text-xs text-rose-700">{reviewError}</p>}<div className="flex justify-end gap-2"><button type="button" disabled={reviewSaving} onClick={() => setReviewSale(null)} className="rounded border border-slate-200 px-3 py-2 text-xs">Cancel</button><button type="submit" disabled={reviewSaving || !customersAvailable} className="rounded bg-primary px-3 py-2 text-xs text-primary-foreground disabled:opacity-50">{reviewSaving ? 'Saving…' : 'Save review'}</button></div></form></section></div>}
       {showForm && <SaleForm customers={customersAvailable ? state.customers : []} customersAvailable={customersAvailable} onRetryCustomers={onRetryCustomers} user={currentUser} onCancel={() => setShowForm(false)} onSubmit={submitSale} />}
-      {receiptSale && <SaleReceipt sale={receiptSale} companyName={state.companyProfile.tradingName || state.companyProfile.legalName} companyLogoUrl={state.companyProfile.logo.url} onClose={() => setReceiptSale(null)} />}
+      {receiptSale && <SaleReceipt sale={receiptSale} companyName={state.companyProfile.tradingName || state.companyProfile.legalName} companyLogoUrl={state.companyProfile.logo.url} mobileMoneyPayments={state.companyProfile.mobileMoneyPayments} onClose={() => setReceiptSale(null)} />}
       {paymentSale && <div className="fixed inset-0 z-[75] grid place-items-center bg-slate-950/40 p-4"><section role="dialog" aria-modal="true" className="w-full max-w-lg rounded-xl bg-white p-5 shadow-2xl"><div className="mb-4 flex items-start justify-between"><div><h2 className="font-bold">Record payment</h2><p className="mt-1 text-xs text-slate-500">{paymentSale.reference} · Balance {money(Math.max(0, paymentSale.total - paidAmountForSale(paymentSale.id, state.payments)))}</p></div><button type="button" aria-label="Close payment form" onClick={() => setPaymentSale(null)} className="rounded p-1 text-slate-400"><X className="size-4" /></button></div><form onSubmit={(event) => { void submitPayment(event) }} className="space-y-3"><label className="block text-xs font-semibold">Amount (UGX)<input required type="number" min="1" step="1" value={paymentDraft.amount} onChange={(event) => setPaymentDraft({ ...paymentDraft, amount: Number(event.target.value) })} className="mt-1.5 w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm" /></label><label className="block text-xs font-semibold">Date<input required type="date" value={paymentDraft.date} onChange={(event) => setPaymentDraft({ ...paymentDraft, date: event.target.value })} className="mt-1.5 w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm" /></label><label className="block text-xs font-semibold">Method<select value={paymentDraft.method} onChange={(event) => setPaymentDraft({ ...paymentDraft, method: event.target.value as SalePayment['method'] })} className="mt-1.5 w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm">{paymentMethods.map((method) => <option key={method}>{method}</option>)}</select></label><label className="block text-xs font-semibold">Transaction ID <span className="font-normal text-slate-400">Optional</span><input value={paymentDraft.txnID} onChange={(event) => setPaymentDraft({ ...paymentDraft, txnID: event.target.value })} className="mt-1.5 w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm" /></label><label className="block text-xs font-semibold">Note <span className="font-normal text-slate-400">Optional</span><textarea value={paymentDraft.note} onChange={(event) => setPaymentDraft({ ...paymentDraft, note: event.target.value })} className="mt-1.5 w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm" /></label>{paymentError && <p role="alert" className="rounded bg-rose-50 p-2 text-xs text-rose-800">{paymentError}</p>}<div className="flex justify-end gap-2 pt-2"><button type="button" disabled={paymentSaving} onClick={() => setPaymentSale(null)} className="rounded-lg border border-slate-200 px-3 py-2 text-xs">Cancel</button><button type="submit" disabled={paymentSaving} className="rounded-lg bg-primary px-3 py-2 text-xs font-semibold text-primary-foreground">{paymentSaving ? 'Saving…' : 'Save payment'}</button></div></form></section></div>}
     </div>
   )

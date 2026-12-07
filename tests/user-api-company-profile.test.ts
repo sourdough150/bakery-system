@@ -27,6 +27,7 @@ describe("company profile API", () => {
       profile: {
         legalName: "Sourdough Bakery",
         socialLinks: emptyCompanyProfile.socialLinks,
+        mobileMoneyPayments: emptyCompanyProfile.mobileMoneyPayments,
       },
     });
   });
@@ -45,6 +46,7 @@ describe("company profile API", () => {
       profile: {
         legalName: "Sourdough Bakery",
         socialLinks: emptyCompanyProfile.socialLinks,
+        mobileMoneyPayments: emptyCompanyProfile.mobileMoneyPayments,
       },
     });
   });

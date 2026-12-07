@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import * as Icons from 'lucide-react'
-import type { CompanyProfile } from '@/lib/erp'
+import type { CompanyProfile, MobileMoneyPaymentMethod, MobileMoneyProviderKey } from '@/lib/erp'
 import { ApiError, removeCompanyLogo, updateCompanyProfile, uploadCompanyLogo } from '@/lib/user-api'
 
 type Props = {
@@ -14,7 +14,7 @@ type Props = {
 const fieldClass = 'mt-1.5 w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm font-normal text-slate-800 outline-none transition placeholder:text-slate-400 focus:border-primary focus:ring-2 focus:ring-ring/20'
 const labelClass = 'block text-xs font-semibold text-slate-600'
 
-type CompanyTextField = Exclude<keyof CompanyProfile, 'logo' | 'publicContacts' | 'socialLinks'>
+type CompanyTextField = Exclude<keyof CompanyProfile, 'logo' | 'publicContacts' | 'socialLinks' | 'mobileMoneyPayments'>
 type PublicContactField = keyof CompanyProfile['publicContacts']
 type SocialPlatform = keyof CompanyProfile['socialLinks']
 
@@ -26,6 +26,10 @@ const socialPlatforms: { key: SocialPlatform; label: string; placeholder: string
   { key: 'whatsapp', label: 'WhatsApp', placeholder: 'https://wa.me/256700000000' },
   { key: 'linkedin', label: 'LinkedIn', placeholder: 'https://linkedin.com/company/yourcompany' },
   { key: 'x', label: 'X', placeholder: 'https://x.com/yourprofile' },
+]
+const mobileMoneyProviders: { key: MobileMoneyProviderKey; label: string }[] = [
+  { key: 'mtnMomo', label: 'MTN MoMo' },
+  { key: 'airtelMoney', label: 'Airtel Money' },
 ]
 
 export default function CompanyProfileManagement({ profile, canEdit, onSave }: Props) {
@@ -75,6 +79,25 @@ export default function CompanyProfileManagement({ profile, canEdit, onSave }: P
     setErrorMessage('')
   }
 
+  const updateMobileMoney = <K extends keyof MobileMoneyPaymentMethod>(
+    provider: MobileMoneyProviderKey,
+    key: K,
+    value: MobileMoneyPaymentMethod[K],
+  ) => {
+    setValues((current) => ({
+      ...current,
+      mobileMoneyPayments: {
+        ...current.mobileMoneyPayments,
+        [provider]: {
+          ...current.mobileMoneyPayments[provider],
+          [key]: value,
+        },
+      },
+    }))
+    setSaveMessage('')
+    setErrorMessage('')
+  }
+
   const cancel = () => {
     setValues(profile)
     setLogoFile(null)
@@ -88,6 +111,12 @@ export default function CompanyProfileManagement({ profile, canEdit, onSave }: P
     const legalName = values.legalName.trim()
     if (!legalName) {
       setErrorMessage('Enter the company’s legal name before saving.')
+      return
+    }
+    if (mobileMoneyProviders.some(({ key }) =>
+      values.mobileMoneyPayments[key].active
+      && !values.mobileMoneyPayments[key].paymentNumber.trim())) {
+      setErrorMessage('Add a payment number before activating a Mobile Money option.')
       return
     }
     setSaving(true)
@@ -108,6 +137,18 @@ export default function CompanyProfileManagement({ profile, canEdit, onSave }: P
       tin: values.tin.trim(),
       registrationNumber: values.registrationNumber.trim(),
       registrationAuthority: values.registrationAuthority.trim(),
+      mobileMoneyPayments: {
+        mtnMomo: {
+          paymentNumber: values.mobileMoneyPayments.mtnMomo.paymentNumber.trim(),
+          merchantCode: values.mobileMoneyPayments.mtnMomo.merchantCode.trim(),
+          active: values.mobileMoneyPayments.mtnMomo.active,
+        },
+        airtelMoney: {
+          paymentNumber: values.mobileMoneyPayments.airtelMoney.paymentNumber.trim(),
+          merchantCode: values.mobileMoneyPayments.airtelMoney.merchantCode.trim(),
+          active: values.mobileMoneyPayments.airtelMoney.active,
+        },
+      },
       publicContacts: { ...values.publicContacts },
       socialLinks: {
         instagram: values.socialLinks.instagram.trim(),
@@ -248,6 +289,63 @@ export default function CompanyProfileManagement({ profile, canEdit, onSave }: P
               {field('email', 'Primary email', { type: 'email', placeholder: 'office@company.com' })}
               {field('phone', 'Primary phone', { type: 'tel', placeholder: '+256 700 000 000' })}
               {field('website', 'Website', { type: 'url', placeholder: 'https://www.company.com', wide: true })}
+            </div>
+          </section>
+
+          <section aria-labelledby="company-mobile-money-title" className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+            <div className="border-b border-slate-100 px-5 py-4">
+              <h3 id="company-mobile-money-title" className="text-sm font-bold text-slate-900">Mobile Money payment options</h3>
+              <p className="mt-1 text-xs text-slate-500">Active options appear on invoices with an outstanding balance. Merchant codes are optional.</p>
+            </div>
+            <div className="grid gap-4 p-5 md:grid-cols-2">
+              {mobileMoneyProviders.map(({ key, label }) => {
+                const method = values.mobileMoneyPayments[key]
+                return (
+                  <fieldset key={key} className="rounded-lg border border-slate-200 p-4">
+                    <legend className="px-1 text-xs font-bold text-slate-800">{label}</legend>
+                    <label className={labelClass}>
+                      Payment number
+                      <input
+                        type="tel"
+                        maxLength={40}
+                        disabled={!canEdit || saving}
+                        value={method.paymentNumber}
+                        onChange={(event) => updateMobileMoney(key, 'paymentNumber', event.target.value)}
+                        placeholder="+256 700 000 000"
+                        className={fieldClass}
+                      />
+                    </label>
+                    <label className={`${labelClass} mt-3`}>
+                      Merchant code <span className="font-normal text-slate-400">Optional</span>
+                      <input
+                        maxLength={60}
+                        disabled={!canEdit || saving}
+                        value={method.merchantCode}
+                        onChange={(event) => updateMobileMoney(key, 'merchantCode', event.target.value)}
+                        placeholder="Enter merchant code if available"
+                        className={fieldClass}
+                      />
+                    </label>
+                    <label className="mt-4 flex items-center justify-between gap-3 rounded-md bg-slate-50 px-3 py-2.5 text-xs font-semibold text-slate-700">
+                      <span>
+                        Active on invoices
+                        <span className="mt-0.5 block text-[10px] font-normal text-slate-500">
+                          {method.active ? 'Shown on unpaid invoices' : 'Hidden from invoices'}
+                        </span>
+                      </span>
+                      <input
+                        type="checkbox"
+                        role="switch"
+                        aria-label={`Activate ${label} payment option`}
+                        checked={method.active}
+                        disabled={!canEdit || saving || (!method.paymentNumber.trim() && !method.active)}
+                        onChange={(event) => updateMobileMoney(key, 'active', event.target.checked)}
+                        className="size-4 rounded border-slate-300 text-primary focus:ring-ring/30"
+                      />
+                    </label>
+                  </fieldset>
+                )
+              })}
             </div>
           </section>
 

@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Archive, ChevronDown, Download, Eye, Heart, LoaderCircle, Printer, ReceiptText, RotateCcw, Search, Star, X } from 'lucide-react'
-import { formatDate, money, type ManagedReceipt } from '@/lib/erp'
+import { activeMobileMoneyPaymentOptions, formatDate, MOBILE_MONEY_CONFIRMATION_NOTE, money, type ManagedReceipt, type MobileMoneyPaymentSettings } from '@/lib/erp'
 import {
   ApiError,
   listAllManagedReceipts,
@@ -17,6 +17,11 @@ import {
 
 function errorText(error: unknown) {
   return error instanceof Error ? error.message : 'The receipt action could not be completed.'
+}
+
+function receiptTitle(receipt: ManagedReceipt) {
+  if (receipt.kind === 'credit-payment') return 'Credit payment receipt'
+  return receipt.paymentTerms === 'Credit' ? 'Invoice' : 'Sales receipt'
 }
 
 function escapeHtml(value: unknown) {
@@ -42,9 +47,23 @@ function saleReceiptAmounts(receipt: ManagedReceipt) {
   }
 }
 
-function receiptHtml(receipt: ManagedReceipt) {
+function saleOutstandingBalance(receipt: ManagedReceipt) {
+  const total = receipt.total ?? receipt.amount
+  const paid = receipt.paidAmount
+    ?? (receipt.payments || []).reduce((sum, payment) => sum + payment.amount, 0)
+  return Math.max(0, receipt.balance ?? total - paid)
+}
+
+function receiptHtml(
+  receipt: ManagedReceipt,
+  mobileMoneyPayments: MobileMoneyPaymentSettings,
+) {
   const company = receipt.company || {}
   const saleAmounts = receipt.kind === 'sale' ? saleReceiptAmounts(receipt) : undefined
+  const paymentOptions = activeMobileMoneyPaymentOptions(mobileMoneyPayments)
+  const showPaymentInstructions = receipt.kind === 'sale'
+    && saleOutstandingBalance(receipt) > 0
+    && paymentOptions.length > 0
   const lines = receipt.kind === 'sale'
     ? (receipt.lines.length
       ? receipt.lines.map((line) => `<tr><td>${escapeHtml(line.productName)}</td><td>${line.packs} ${escapeHtml(line.saleUnit || 'unit')}</td><td>${money(line.lineTotal)}</td></tr>`).join('')
@@ -53,11 +72,14 @@ function receiptHtml(receipt: ManagedReceipt) {
   const summary = receipt.kind === 'sale'
     ? `<p>Subtotal: ${money(saleAmounts?.subtotal ?? receipt.amount)}</p>${saleAmounts?.showDeliveryFee ? `<p>Delivery fee: ${money(saleAmounts.deliveryFee)}</p>` : ''}<p>Total: <strong>${money(receipt.total ?? receipt.amount)}</strong></p><p>Paid: ${money(receipt.paidAmount ?? 0)} &nbsp; Balance: ${money(receipt.balance ?? 0)}</p>${(receipt.payments || []).map((payment) => `<p>${escapeHtml(formatDate(payment.date))} · ${escapeHtml(payment.method)}: ${money(payment.amount)}</p>`).join('')}`
     : `<p>Payment amount: <strong>${money(receipt.amount)}</strong></p>`
+  const paymentInstructions = showPaymentInstructions
+    ? `<section class="payment-instructions"><strong>Mobile Money payment options</strong>${paymentOptions.map((option) => `<p><strong>${escapeHtml(option.provider)}</strong> · ${escapeHtml(option.paymentNumber)}${option.merchantCode ? `<br>Merchant code: ${escapeHtml(option.merchantCode)}` : ''}</p>`).join('')}<p>${escapeHtml(MOBILE_MONEY_CONFIRMATION_NOTE)}</p></section>`
+    : ''
   return `<article class="receipt">
     ${company.logoUrl ? `<img class="logo" src="${escapeHtml(company.logoUrl)}" alt="">` : ''}
     <h1>${escapeHtml(company.name || 'Company')}</h1>
     <p>${[company.address, company.phone, company.email].filter(Boolean).map(escapeHtml).join(' · ')}</p>
-    <h2>${receipt.kind === 'sale' ? 'SALES RECEIPT' : 'CREDIT PAYMENT RECEIPT'}</h2>
+    <h2>${escapeHtml(receiptTitle(receipt).toUpperCase())}</h2>
     <p><strong>Receipt:</strong> ${escapeHtml(receipt.receiptNumber)}</p>
     <p><strong>Date:</strong> ${escapeHtml(formatDate(receipt.date))}</p>
     <p><strong>Customer:</strong> ${escapeHtml(receipt.customer?.name || 'Walk-in customer')}</p>
@@ -65,13 +87,18 @@ function receiptHtml(receipt: ManagedReceipt) {
     ${receipt.kind === 'sale' ? `<p><strong>Fulfilment:</strong> ${escapeHtml(receipt.fulfilmentMethod || 'Not recorded')}</p>${receipt.deliveryAddress ? `<p><strong>Delivery address:</strong> ${escapeHtml(receipt.deliveryAddress)}</p>` : ''}` : ''}
     <table><thead><tr><th>Description</th><th>Quantity / method</th><th>Amount</th></tr></thead><tbody>${lines}</tbody></table>
     ${summary}
+    ${paymentInstructions}
     <p class="thanks">Thank you for your business.</p>
   </article>`
 }
 
-async function printReceipts(receipts: ManagedReceipt[], popup = window.open('', '_blank')) {
+async function printReceipts(
+  receipts: ManagedReceipt[],
+  mobileMoneyPayments: MobileMoneyPaymentSettings,
+  popup = window.open('', '_blank'),
+) {
   if (!popup) throw new ApiError('Allow pop-ups to print receipts.', 400)
-  const html = receipts.map(receiptHtml).join('')
+  const html = receipts.map((receipt) => receiptHtml(receipt, mobileMoneyPayments)).join('')
   popup.document.open()
   popup.document.write(`<!doctype html><html><head><title>Receipts</title><style>
     *{box-sizing:border-box}body{font:14px Arial,sans-serif;color:#172033;margin:0}
@@ -80,7 +107,8 @@ async function printReceipts(receipts: ManagedReceipt[], popup = window.open('',
     h2{font-size:16px;margin:24px 0 16px}.logo{max-width:80px;max-height:60px;object-fit:contain;float:right}
     p{margin:5px 0}table{border-collapse:collapse;width:100%;margin:20px 0}
     th,td{text-align:left;border-bottom:1px solid #cbd5e1;padding:8px 4px}
-    td:last-child,th:last-child{text-align:right}.thanks{margin-top:32px;color:#64748b}
+    td:last-child,th:last-child{text-align:right}.payment-instructions{margin-top:20px;padding:12px;border:1px solid #cbd5e1}
+    .thanks{margin-top:32px;color:#64748b}
     @media print{@page{size:A4;margin:0}.receipt{min-height:297mm}}
   </style></head><body>${html}</body></html>`)
   popup.document.close()
@@ -118,12 +146,23 @@ function loadReceiptLogo(url: string) {
   return logoCache.get(url)!
 }
 
-async function downloadReceipts(receipts: ManagedReceipt[], filename = 'receipts.pdf') {
+async function downloadReceipts(
+  receipts: ManagedReceipt[],
+  mobileMoneyPayments: MobileMoneyPaymentSettings,
+  filename = 'receipts.pdf',
+) {
   const { jsPDF } = await import('jspdf')
+  const paymentOptions = activeMobileMoneyPaymentOptions(mobileMoneyPayments)
+  const hasPaymentInstructions = (receipt: ManagedReceipt) =>
+    receipt.kind === 'sale'
+    && saleOutstandingBalance(receipt) > 0
+    && paymentOptions.length > 0
   const pageHeight = (receipt: ManagedReceipt) => Math.max(
     170,
     145 + (receipt.kind === 'sale'
-      ? receipt.lines.length * 8 + (receipt.payments?.length || 0) * 5 + 28 + Math.ceil((receipt.deliveryAddress?.length || 0) / 90) * 5
+      ? receipt.lines.length * 8 + (receipt.payments?.length || 0) * 5 + 28
+        + Math.ceil((receipt.deliveryAddress?.length || 0) / 90) * 5
+        + (hasPaymentInstructions(receipt) ? 34 + paymentOptions.length * 9 : 0)
       : 0),
   )
   const firstHeight = pageHeight(receipts[0])
@@ -153,7 +192,7 @@ async function downloadReceipts(receipts: ManagedReceipt[], filename = 'receipts
     y += 7
     pdf.setFont('helvetica', 'bold')
     pdf.setFontSize(13)
-    pdf.text(receipt.kind === 'sale' ? 'SALES RECEIPT' : 'CREDIT PAYMENT RECEIPT', 14, y)
+    pdf.text(receiptTitle(receipt).toUpperCase(), 14, y)
     y += 9
     pdf.setFontSize(10)
     pdf.text(`Receipt: ${receipt.receiptNumber}`, 14, y)
@@ -219,6 +258,23 @@ async function downloadReceipts(receipts: ManagedReceipt[], filename = 'receipts
         pdf.setFontSize(8)
         pdf.text(`${formatDate(payment.date)} · ${payment.method}${payment.receiptNumber ? ` · ${payment.receiptNumber}` : ''}: ${money(payment.amount)}`, 14, y)
       }
+      if (hasPaymentInstructions(receipt)) {
+        y += 8
+        pdf.setFont('helvetica', 'bold')
+        pdf.setFontSize(9)
+        pdf.text('Mobile Money payment options', 14, y)
+        y += 5
+        pdf.setFont('helvetica', 'normal')
+        for (const option of paymentOptions) {
+          const label = `${option.provider}: ${option.paymentNumber}${option.merchantCode ? ` · Merchant code: ${option.merchantCode}` : ''}`
+          const wrapped = pdf.splitTextToSize(label, 180) as string[]
+          pdf.text(wrapped, 14, y)
+          y += Math.max(5, wrapped.length * 4.5)
+        }
+        const noteLines = pdf.splitTextToSize(MOBILE_MONEY_CONFIRMATION_NOTE, 180) as string[]
+        pdf.text(noteLines, 14, y)
+        y += Math.max(5, noteLines.length * 4.5)
+      }
     } else {
       pdf.text(`Credit payment for ${receipt.saleReceiptNumber || 'sale'}`, 14, y)
       pdf.text(money(receipt.amount), 196, y, { align: 'right' })
@@ -233,9 +289,11 @@ async function downloadReceipts(receipts: ManagedReceipt[], filename = 'receipts
 export default function ReceiptManagementPage({
   companyName,
   companyLogoUrl,
+  mobileMoneyPayments,
 }: {
   companyName: string
   companyLogoUrl: string
+  mobileMoneyPayments: MobileMoneyPaymentSettings
 }) {
   const [kind, setKind] = useState<ReceiptKind>('sales')
   const [search, setSearch] = useState('')
@@ -264,6 +322,10 @@ export default function ReceiptManagementPage({
   })
   const receipts = query.data?.receipts || []
   const selectedSaleAmounts = selected?.kind === 'sale' ? saleReceiptAmounts(selected) : undefined
+  const paymentOptions = activeMobileMoneyPaymentOptions(mobileMoneyPayments)
+  const showSelectedPaymentInstructions = selected?.kind === 'sale'
+    && saleOutstandingBalance(selected) > 0
+    && paymentOptions.length > 0
 
   useEffect(() => {
     if (!exportMenuOpen) return
@@ -324,8 +386,8 @@ export default function ReceiptManagementPage({
         popup?.close()
         return
       }
-      if (action === 'print') await printReceipts(result.receipts, popup)
-      else await downloadReceipts(result.receipts)
+      if (action === 'print') await printReceipts(result.receipts, mobileMoneyPayments, popup)
+      else await downloadReceipts(result.receipts, mobileMoneyPayments)
       await recordReceiptBulkExport(kind, action, result.receipts.length, applyFilters ? filters : { archived: archivedOnly || undefined })
     } catch (error) {
       popup?.close()
@@ -338,8 +400,8 @@ export default function ReceiptManagementPage({
   async function exportOne(receipt: ManagedReceipt, action: 'print' | 'download') {
     setActionError('')
     try {
-      if (action === 'print') await printReceipts([receipt])
-      else await downloadReceipts([receipt], `${receipt.receiptNumber.replace(/[^A-Za-z0-9_-]/g, '-')}.pdf`)
+      if (action === 'print') await printReceipts([receipt], mobileMoneyPayments)
+      else await downloadReceipts([receipt], mobileMoneyPayments, `${receipt.receiptNumber.replace(/[^A-Za-z0-9_-]/g, '-')}.pdf`)
     } catch (error) {
       setActionError(errorText(error))
     }
@@ -474,7 +536,7 @@ export default function ReceiptManagementPage({
 
       {selected && <div className="fixed inset-0 z-[80] grid place-items-center bg-slate-950/45 p-4" onMouseDown={(event) => { if (event.target === event.currentTarget) setSelected(null) }}>
         <section role="dialog" aria-modal="true" aria-labelledby="receipt-preview-title" className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-xl bg-white shadow-2xl">
-          <header className="flex items-start justify-between border-b border-slate-100 p-5"><div className="flex items-center gap-3">{(selected.company?.logoUrl || companyLogoUrl) && <img src={selected.company?.logoUrl || companyLogoUrl} alt="" className="size-10 rounded object-contain" />}<div><p className="text-xs font-semibold uppercase tracking-wide text-indigo-600">{selected.company?.name || companyName}</p><h2 id="receipt-preview-title" className="text-lg font-bold">{selected.kind === 'sale' ? 'Sales receipt' : 'Credit payment receipt'}</h2></div></div><button type="button" onClick={() => setSelected(null)} aria-label="Close receipt" className="rounded-md p-2 text-slate-500 hover:bg-slate-100"><X className="size-4" /></button></header>
+          <header className="flex items-start justify-between border-b border-slate-100 p-5"><div className="flex items-center gap-3">{(selected.company?.logoUrl || companyLogoUrl) && <img src={selected.company?.logoUrl || companyLogoUrl} alt="" className="size-10 rounded object-contain" />}<div><p className="text-xs font-semibold uppercase tracking-wide text-indigo-600">{selected.company?.name || companyName}</p><h2 id="receipt-preview-title" className="text-lg font-bold">{receiptTitle(selected)}</h2></div></div><button type="button" onClick={() => setSelected(null)} aria-label="Close receipt" className="rounded-md p-2 text-slate-500 hover:bg-slate-100"><X className="size-4" /></button></header>
           <div className="space-y-4 p-5">
             <div className="grid grid-cols-2 gap-3 text-sm"><div><p className="text-xs text-slate-500">Receipt number</p><p className="font-semibold">{selected.receiptNumber}</p></div><div><p className="text-xs text-slate-500">Date</p><p className="font-semibold">{formatDate(selected.date)}</p></div><div><p className="text-xs text-slate-500">Customer</p><p className="font-semibold">{selected.customer?.name || 'Walk-in customer'}</p></div><div><p className="text-xs text-slate-500">Amount</p><p className="font-semibold">{money(selected.amount)}</p></div></div>
             {selected.kind === 'sale' ? <div className="divide-y divide-slate-100 rounded-lg border border-slate-200">
@@ -486,6 +548,14 @@ export default function ReceiptManagementPage({
               <div className="flex justify-between p-3 text-sm font-bold"><span>Total</span><span>{money(selected.total ?? selected.amount)}</span></div>
               <div className="flex justify-between p-3 text-sm"><span>Paid / balance</span><span>{money(selected.paidAmount ?? 0)} / {money(selected.balance ?? 0)}</span></div>
             </div> : <div className="rounded-lg border border-slate-200 p-3 text-sm"><p>Sale receipt: {selected.saleReceiptNumber}</p><p>Payment method: {selected.payment?.method || '—'}</p>{selected.payment?.txnID && <p>Transaction: {selected.payment.txnID}</p>}</div>}
+            {showSelectedPaymentInstructions && <section aria-label="Mobile Money payment options" className="rounded-lg border border-sky-200 bg-sky-50 p-3 text-sm">
+              <h3 className="font-bold text-slate-800">Mobile Money payment options</h3>
+              <div className="mt-2 space-y-2">{paymentOptions.map((option) => <div key={option.provider}>
+                <p><strong>{option.provider}</strong> · {option.paymentNumber}</p>
+                {option.merchantCode && <p className="text-slate-600">Merchant code: {option.merchantCode}</p>}
+              </div>)}</div>
+              <p className="mt-3 text-slate-600">{MOBILE_MONEY_CONFIRMATION_NOTE}</p>
+            </section>}
             <div className="flex flex-wrap justify-end gap-2 border-t border-slate-100 pt-4">
               <button type="button" onClick={() => void updateFavorite(selected)} className="inline-flex items-center gap-2 rounded-lg border border-slate-200 px-3 py-2 text-sm font-semibold"><Star className="size-4" />{selected.isFavorite ? 'Saved' : 'Save favorite'}</button>
               <button type="button" onClick={() => void exportOne(selected, 'print')} className="inline-flex items-center gap-2 rounded-lg border border-slate-200 px-3 py-2 text-sm font-semibold"><Printer className="size-4" />Print</button>

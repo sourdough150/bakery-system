@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import ReceiptManagementPage from '@/components/receipt-management'
 import type { ManagedReceipt } from '@/lib/erp'
+import type { MobileMoneyPaymentSettings } from '@/lib/erp'
 
 const receiptApi = vi.hoisted(() => ({
   listManagedReceipts: vi.fn(),
@@ -27,6 +28,7 @@ const saleReceipt: ManagedReceipt = {
   receiptNumber: 'SAL-2026-000001',
   date: '2026-10-23',
   amount: 48000,
+  paymentTerms: 'Credit',
   customer: { name: 'Saved customer', phone: '+256700000000' },
   company: { name: 'Example Ltd' },
   lines: [{
@@ -44,8 +46,8 @@ const saleReceipt: ManagedReceipt = {
   }],
   saleId: 'SALE-1',
   total: 48000,
-  paidAmount: 48000,
-  balance: 0,
+  paidAmount: 12000,
+  balance: 36000,
   fulfilmentMethod: 'Delivery',
   deliveryFee: 24000,
   deliveryAddress: 'Riverside, Kampala',
@@ -53,11 +55,16 @@ const saleReceipt: ManagedReceipt = {
   isArchived: false,
 }
 
-function renderPage() {
+const activeMobileMoneyPayments: MobileMoneyPaymentSettings = {
+  mtnMomo: { paymentNumber: '+256 700 000 000', merchantCode: 'MTN-123', active: true },
+  airtelMoney: { paymentNumber: '+256 750 000 000', merchantCode: '', active: true },
+}
+
+function renderPage(mobileMoneyPayments = activeMobileMoneyPayments) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return render(
     <QueryClientProvider client={queryClient}>
-      <ReceiptManagementPage companyName="Example Ltd" companyLogoUrl="" />
+      <ReceiptManagementPage companyName="Example Ltd" companyLogoUrl="" mobileMoneyPayments={mobileMoneyPayments} />
     </QueryClientProvider>,
   )
 }
@@ -68,7 +75,7 @@ describe('receipt management page', () => {
     receiptApi.listManagedReceipts.mockResolvedValue({
       receipts: [saleReceipt],
       nextCursor: null,
-      stats: { count: 1, totalAmount: 48000, totalPaid: 48000, outstanding: 0 },
+      stats: { count: 1, totalAmount: 48000, totalPaid: 12000, outstanding: 36000 },
     })
     receiptApi.setManagedReceiptFavorite.mockResolvedValue({ enabled: true })
     receiptApi.setManagedReceiptArchived.mockResolvedValue({ enabled: true, archivedAt: '2026-10-23T10:00:00.000Z' })
@@ -83,9 +90,14 @@ describe('receipt management page', () => {
     expect(screen.getAllByText(/48,000/).length).toBeGreaterThan(0)
 
     fireEvent.click(screen.getByRole('button', { name: 'View SAL-2026-000001' }))
+    expect(await screen.findByRole('heading', { name: 'Invoice' })).toBeTruthy()
     expect(await screen.findByText('Delivery fee')).toBeTruthy()
     expect(screen.getByText('Riverside, Kampala')).toBeTruthy()
     expect(screen.getByText('Delivery')).toBeTruthy()
+    expect(screen.getByRole('region', { name: 'Mobile Money payment options' })).toBeTruthy()
+    expect(screen.getByText(/MTN MoMo/)).toBeTruthy()
+    expect(screen.getByText(/Airtel Money/)).toBeTruthy()
+    expect(screen.getByText('After making payment, please call to confirm it was received and approved.')).toBeTruthy()
 
     fireEvent.click(screen.getByRole('button', { name: 'Favorite SAL-2026-000001' }))
     await waitFor(() => expect(receiptApi.setManagedReceiptFavorite).toHaveBeenCalledWith('sales', 'SALE-1', true))
@@ -109,8 +121,74 @@ describe('receipt management page', () => {
     renderPage()
     fireEvent.click(screen.getByRole('button', { name: 'Credit payment receipts' }))
     expect(await screen.findByText('CPR-2026-000001')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'View CPR-2026-000001' }))
+    expect(await screen.findByRole('heading', { name: 'Credit payment receipt' })).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Archive CPR-2026-000001' }))
     await waitFor(() => expect(receiptApi.setManagedReceiptArchived).toHaveBeenCalledWith('credit-payments', 'PAYMENT-1', true))
+  })
+
+  it('keeps non-credit sale receipts titled as sales receipts', async () => {
+    receiptApi.listManagedReceipts.mockResolvedValue({
+      receipts: [{ ...saleReceipt, paymentTerms: 'Paid now' }],
+      nextCursor: null,
+      stats: { count: 1, totalAmount: 48000, totalPaid: 48000, outstanding: 0 },
+    })
+    renderPage()
+
+    fireEvent.click(await screen.findByRole('button', { name: 'View SAL-2026-000001' }))
+    expect(await screen.findByRole('heading', { name: 'Sales receipt' })).toBeTruthy()
+  })
+
+  it('only shows active payment methods on outstanding invoices', async () => {
+    renderPage({
+      mtnMomo: { paymentNumber: '+256 700 000 000', merchantCode: '', active: false },
+      airtelMoney: { paymentNumber: '+256 750 000 000', merchantCode: '', active: true },
+    })
+
+    fireEvent.click(await screen.findByRole('button', { name: 'View SAL-2026-000001' }))
+    expect(await screen.findByText(/Airtel Money/)).toBeTruthy()
+    expect(screen.queryByText(/MTN MoMo/)).toBeNull()
+  })
+
+  it('includes current active payment instructions in printed invoices', async () => {
+    const popup = {
+      document: {
+        open: vi.fn(),
+        write: vi.fn(),
+        close: vi.fn(),
+        images: [],
+      },
+      focus: vi.fn(),
+      print: vi.fn(),
+    } as unknown as Window
+    const openPopup = vi.spyOn(window, 'open').mockReturnValue(popup)
+    renderPage({
+      mtnMomo: { paymentNumber: '+256 700 000 000', merchantCode: '', active: false },
+      airtelMoney: { paymentNumber: '+256 750 000 000', merchantCode: 'AIR-456', active: true },
+    })
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Print SAL-2026-000001' }))
+    await waitFor(() => expect(popup.document.write).toHaveBeenCalled())
+
+    const printedHtml = vi.mocked(popup.document.write).mock.calls[0][0]
+    expect(printedHtml).toContain('Airtel Money')
+    expect(printedHtml).toContain('AIR-456')
+    expect(printedHtml).not.toContain('MTN MoMo')
+    expect(printedHtml).toContain('After making payment, please call to confirm it was received and approved.')
+    openPopup.mockRestore()
+  })
+
+  it('hides payment instructions when a sale is fully paid', async () => {
+    receiptApi.listManagedReceipts.mockResolvedValue({
+      receipts: [{ ...saleReceipt, paidAmount: 48000, balance: 0 }],
+      nextCursor: null,
+      stats: { count: 1, totalAmount: 48000, totalPaid: 48000, outstanding: 0 },
+    })
+    renderPage()
+
+    fireEvent.click(await screen.findByRole('button', { name: 'View SAL-2026-000001' }))
+    expect(await screen.findByRole('heading', { name: 'Invoice' })).toBeTruthy()
+    expect(screen.queryByRole('region', { name: 'Mobile Money payment options' })).toBeNull()
   })
 
   it('opens the export options in a compact menu and dismisses it on outside click', async () => {

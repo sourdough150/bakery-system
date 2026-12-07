@@ -107,6 +107,7 @@ export type ManagedReceipt = {
   total?: number;
   paidAmount?: number;
   balance?: number;
+  paymentTerms?: Sale["paymentTerms"];
   fulfilmentMethod?: "Delivery" | "Pickup";
   deliveryFee?: number;
   deliveryAddress?: string;
@@ -748,6 +749,7 @@ export type CompanyProfile = {
   tin: string;
   registrationNumber: string;
   registrationAuthority: string;
+  mobileMoneyPayments: MobileMoneyPaymentSettings;
   logo: { url: string; publicId: string };
   publicContacts: { email: boolean; phone: boolean; address: boolean };
   socialLinks: {
@@ -760,6 +762,23 @@ export type CompanyProfile = {
     x: string;
   };
 };
+export type MobileMoneyProviderKey = "mtnMomo" | "airtelMoney";
+export type MobileMoneyPaymentMethod = {
+  paymentNumber: string;
+  merchantCode: string;
+  active: boolean;
+};
+export type MobileMoneyPaymentSettings = Record<
+  MobileMoneyProviderKey,
+  MobileMoneyPaymentMethod
+>;
+export type ActiveMobileMoneyPaymentOption = {
+  provider: "MTN MoMo" | "Airtel Money";
+  paymentNumber: string;
+  merchantCode: string;
+};
+export const MOBILE_MONEY_CONFIRMATION_NOTE =
+  "After making payment, please call to confirm it was received and approved.";
 export type ErpState = {
   sales: Sale[];
   invoices: Invoice[];
@@ -781,6 +800,11 @@ export type ErpState = {
   activities: Activity[];
 };
 
+export const emptyMobileMoneyPaymentSettings: MobileMoneyPaymentSettings = {
+  mtnMomo: { paymentNumber: "", merchantCode: "", active: false },
+  airtelMoney: { paymentNumber: "", merchantCode: "", active: false },
+};
+
 export const emptyCompanyProfile: CompanyProfile = {
   legalName: "",
   tradingName: "",
@@ -796,6 +820,10 @@ export const emptyCompanyProfile: CompanyProfile = {
   tin: "",
   registrationNumber: "",
   registrationAuthority: "",
+  mobileMoneyPayments: {
+    mtnMomo: { ...emptyMobileMoneyPaymentSettings.mtnMomo },
+    airtelMoney: { ...emptyMobileMoneyPaymentSettings.airtelMoney },
+  },
   logo: { url: "", publicId: "" },
   publicContacts: { email: false, phone: false, address: false },
   socialLinks: {
@@ -826,9 +854,28 @@ export const normalizeCompanyProfile = (value: unknown): CompanyProfile => {
     profile.socialLinks && typeof profile.socialLinks === "object"
       ? (profile.socialLinks as Record<string, unknown>)
       : {};
+  const mobileMoneyPayments =
+    profile.mobileMoneyPayments && typeof profile.mobileMoneyPayments === "object"
+      ? (profile.mobileMoneyPayments as Record<string, unknown>)
+      : {};
+  const mobileMoneyMethod = (value: unknown): MobileMoneyPaymentMethod => {
+    const method = value && typeof value === "object"
+      ? (value as Record<string, unknown>)
+      : {};
+    return {
+      paymentNumber:
+        typeof method.paymentNumber === "string" ? method.paymentNumber : "",
+      merchantCode:
+        typeof method.merchantCode === "string" ? method.merchantCode : "",
+      active: typeof method.active === "boolean" ? method.active : false,
+    };
+  };
   const textFields = Object.keys(emptyCompanyProfile).filter(
     (key) =>
-      key !== "logo" && key !== "publicContacts" && key !== "socialLinks",
+      key !== "logo"
+      && key !== "publicContacts"
+      && key !== "socialLinks"
+      && key !== "mobileMoneyPayments",
   );
   return {
     ...Object.fromEntries(
@@ -869,8 +916,31 @@ export const normalizeCompanyProfile = (value: unknown): CompanyProfile => {
         typeof socialLinks.linkedin === "string" ? socialLinks.linkedin : "",
       x: typeof socialLinks.x === "string" ? socialLinks.x : "",
     },
+    mobileMoneyPayments: {
+      mtnMomo: mobileMoneyMethod(mobileMoneyPayments.mtnMomo),
+      airtelMoney: mobileMoneyMethod(mobileMoneyPayments.airtelMoney),
+    },
   } as CompanyProfile;
 };
+
+export function activeMobileMoneyPaymentOptions(
+  settings: MobileMoneyPaymentSettings,
+): ActiveMobileMoneyPaymentOption[] {
+  const methods: Array<{
+    provider: ActiveMobileMoneyPaymentOption["provider"];
+    method: MobileMoneyPaymentMethod;
+  }> = [
+    { provider: "MTN MoMo", method: settings.mtnMomo },
+    { provider: "Airtel Money", method: settings.airtelMoney },
+  ];
+  return methods
+    .filter(({ method }) => method.active && method.paymentNumber.trim())
+    .map(({ provider, method }) => ({
+      provider,
+      paymentNumber: method.paymentNumber,
+      merchantCode: method.merchantCode,
+    }));
+}
 
 export const createInvoiceDraft = (
   sale: Sale,
