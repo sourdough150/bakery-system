@@ -897,6 +897,27 @@ export type BakeryProductFamily = {
 };
 
 export type BakeryProductFamilyUpdate = Omit<BakeryProductFamily, "variants" | "recipe">;
+type BakeryProductVariantUpdate = Partial<Pick<
+  BakeryProductVariant,
+  "name" | "saleUnit" | "unitsPerSaleUnit" | "price" | "lowStockThreshold" | "active"
+>>;
+type BakeryProductVariantAddition = Pick<
+  BakeryProductVariant,
+  "sku" | "name" | "saleUnit" | "unitsPerSaleUnit" | "price"
+> & {
+  lowStockThreshold?: number;
+  packagingMaterials?: Array<{ materialId: string; quantityPerSaleUnit: number }>;
+};
+type BakeryProductFamilyUpdateInput = Partial<Pick<
+  BakeryProductFamily,
+  "name" | "category" | "flavour" | "shelfLifeDays" | "dateLabelType" | "storageInstructions" | "active"
+>> & {
+  storefront?: Partial<Omit<BakeryProductFamily["storefront"], "firstPublishedAt">>;
+  variantChanges?: {
+    updates?: Array<{ id: string } & BakeryProductVariantUpdate>;
+    additions?: BakeryProductVariantAddition[];
+  };
+};
 
 export type BakeryBatchIngredient = {
   materialId: string;
@@ -1036,9 +1057,7 @@ export async function addBakeryVariant(
 
 export async function updateBakeryProductFamily(
   id: string,
-  input: Partial<Pick<BakeryProductFamily, "name" | "category" | "flavour" | "baseUnit" | "shelfLifeDays" | "dateLabelType" | "storageInstructions" | "active">> & {
-    storefront?: Partial<Omit<BakeryProductFamily["storefront"], "firstPublishedAt">>;
-  },
+  input: BakeryProductFamilyUpdateInput,
 ) {
   return request<{ family: BakeryProductFamilyUpdate; imageCleanupPending?: number }>(
     `/production/bakery/families/${encodeURIComponent(id)}`,
@@ -1048,7 +1067,7 @@ export async function updateBakeryProductFamily(
 
 export async function updateBakeryProductVariant(
   id: string,
-  input: Partial<Pick<BakeryProductVariant, "name" | "price" | "lowStockThreshold" | "active">>,
+  input: BakeryProductVariantUpdate,
 ) {
   return request<{ variant: BakeryProductVariant }>(
     `/production/bakery/variants/${encodeURIComponent(id)}`,

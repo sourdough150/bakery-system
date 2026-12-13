@@ -6,6 +6,7 @@ import type { BakeryProductFamily } from '@/lib/user-api'
 
 const imageApi = vi.hoisted(() => ({
   listBakeryProductFamilies: vi.fn(),
+  createBakeryProductFamily: vi.fn(),
   listBakeryProductionBatches: vi.fn(),
   listFinishedStockLots: vi.fn(),
   listFinishedStockLotMovements: vi.fn(),
@@ -24,7 +25,7 @@ vi.mock('@/lib/user-api', () => ({
   addBakeryVariant: vi.fn(),
   adjustBakeryFinishedStockLot: vi.fn(),
   completeBakeryProductionBatch: vi.fn(),
-  createBakeryProductFamily: vi.fn(),
+  createBakeryProductFamily: imageApi.createBakeryProductFamily,
   createBakeryProductionBatch: vi.fn(),
   deleteUnattachedBakeryProductImage: imageApi.deleteUnattachedBakeryProductImage,
   listBakeryProductFamilies: imageApi.listBakeryProductFamilies,
@@ -103,6 +104,7 @@ describe('bakery product profile image', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     imageApi.listBakeryProductFamilies.mockResolvedValue({ families: [family] })
+    imageApi.createBakeryProductFamily.mockResolvedValue({ family })
     imageApi.listBakeryProductionBatches.mockResolvedValue({ batches: [] })
     imageApi.listFinishedStockLots.mockResolvedValue({ lots: [] })
     imageApi.listFinishedStockLotMovements.mockResolvedValue({ movements: [] })
@@ -286,20 +288,105 @@ describe('bakery product profile image', () => {
     it('saves customer-facing slug and description for a selected family', async () => {
       renderBakeryProduction()
       await openProductEditor()
-      await screen.findByRole('heading', { name: 'Website product details' })
-      fireEvent.change(screen.getByLabelText('Website slug'), {
+      await screen.findByRole('heading', { name: 'Product family details' })
+      fireEvent.change(screen.getByLabelText('Website slug (optional)'), {
         target: { value: 'sourdough-loaf' },
       })
-      fireEvent.change(screen.getByLabelText('Website description'), {
+      fireEvent.change(screen.getByLabelText('Website description (optional)'), {
         target: { value: 'A naturally leavened loaf.' },
       })
-      const detailsForm = screen.getByRole('heading', { name: 'Website product details' }).closest('form')
+      const detailsForm = screen.getByRole('heading', { name: 'Product family details' }).closest('form')
       expect(Array.from(detailsForm?.querySelectorAll(':invalid') ?? []).map((field) => field.outerHTML)).toEqual([])
       fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
 
       await waitFor(() => expect(imageApi.updateBakeryProductFamily).toHaveBeenCalledWith(
         family.id,
         expect.objectContaining({ storefront: { slug: 'sourdough-loaf', description: 'A naturally leavened loaf.' } }),
+      ))
+    })
+
+    it('saves family and variant edits together from the shared product form', async () => {
+      const variant = {
+        id: '507f1f77bcf86cd799439013',
+        familyId: family.id,
+        sku: 'SOUR-LOAF',
+        name: 'Sourdough loaf',
+        saleUnit: 'loaf',
+        unitsPerSaleUnit: 1,
+        price: 5000,
+        lowStockThreshold: 10,
+        active: true,
+      }
+      imageApi.listBakeryProductFamilies.mockResolvedValue({
+        families: [{ ...family, variants: [variant] }],
+      })
+      renderBakeryProduction()
+      await openProductEditor()
+
+      fireEvent.change(screen.getByLabelText('Profile SOUR-LOAF variant name'), {
+        target: { value: 'Family loaf' },
+      })
+      fireEvent.change(screen.getByLabelText('Profile SOUR-LOAF sale unit'), {
+        target: { value: 'pack' },
+      })
+      fireEvent.change(screen.getByLabelText('Profile SOUR-LOAF base units per sale unit'), {
+        target: { value: '6' },
+      })
+      fireEvent.change(screen.getByLabelText('Profile SOUR-LOAF low-stock threshold'), {
+        target: { value: '12' },
+      })
+      fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+
+      await waitFor(() => expect(imageApi.updateBakeryProductFamily).toHaveBeenCalledWith(
+        family.id,
+        expect.objectContaining({
+          variantChanges: {
+            updates: [{
+              id: variant.id,
+              name: 'Family loaf',
+              saleUnit: 'pack',
+              unitsPerSaleUnit: 6,
+              lowStockThreshold: 12,
+            }],
+            additions: [],
+          },
+        }),
+      ))
+    })
+
+    it('keeps quick variant editing available for sale unit and unit-count changes', async () => {
+      const variant = {
+        id: '507f1f77bcf86cd799439013',
+        familyId: family.id,
+        sku: 'SOUR-LOAF',
+        name: 'Sourdough loaf',
+        saleUnit: 'loaf',
+        unitsPerSaleUnit: 1,
+        price: 5000,
+        lowStockThreshold: 10,
+        active: true,
+      }
+      imageApi.listBakeryProductFamilies.mockResolvedValue({
+        families: [{ ...family, variants: [variant] }],
+      })
+      imageApi.updateBakeryProductVariant.mockResolvedValue({ variant })
+      const { container } = renderBakeryProduction()
+      await openView('Products')
+
+      expect(screen.getByText('UGX 5,000')).toBeTruthy()
+      expect(container.querySelector('details')?.open).toBe(false)
+      fireEvent.click(screen.getByText('Edit variant', { exact: true }))
+      fireEvent.change(screen.getByLabelText('Quick edit SOUR-LOAF sale unit'), {
+        target: { value: 'pack' },
+      })
+      fireEvent.change(screen.getByLabelText('Quick edit SOUR-LOAF base units per sale unit'), {
+        target: { value: '6' },
+      })
+      fireEvent.click(screen.getByRole('button', { name: 'Save variant' }))
+
+      await waitFor(() => expect(imageApi.updateBakeryProductVariant).toHaveBeenCalledWith(
+        variant.id,
+        expect.objectContaining({ saleUnit: 'pack', unitsPerSaleUnit: 6 }),
       ))
     })
   })
@@ -324,21 +411,72 @@ describe('bakery product profile image', () => {
     await waitFor(() => expect(imageApi.uploadBakeryProductImage).toHaveBeenCalledWith(family.id, file))
     await waitFor(() => expect(imageApi.updateBakeryProductFamily).toHaveBeenCalledWith(family.id, {
       storefront: {
-        published: false,
-        slug: undefined,
-        description: '',
         images: [{
           url: 'https://res.cloudinary.com/demo/image/upload/sourdough.webp',
           publicId: `family-${family.id}-image-123`,
           altText: family.name,
           sortOrder: 0,
         }],
-        ingredientsStatement: '',
-        allergens: [],
       },
     }))
     expect(await screen.findByText(/previous image.*queued for Cloudinary cleanup/i)).toBeTruthy()
     expect(await screen.findByRole('button', { name: 'Retry cleanup' })).toBeTruthy()
+  })
+
+  it('creates a product with the shared variant fields and uploads its selected image afterward', async () => {
+    const createdFamily = {
+      ...family,
+      variants: [{
+        id: '507f1f77bcf86cd799439013',
+        familyId: family.id,
+        sku: 'SOUR-LOAF',
+        name: 'Sourdough loaf',
+        saleUnit: 'loaf',
+        unitsPerSaleUnit: 1,
+        price: 5000,
+        lowStockThreshold: 10,
+        active: true,
+      }],
+    }
+    imageApi.createBakeryProductFamily.mockResolvedValue({ family: createdFamily })
+    renderBakeryProduction()
+    await openView('Products')
+    fireEvent.click(await screen.findByRole('button', { name: 'Add product' }))
+
+    fireEvent.change(screen.getByLabelText('Family code'), { target: { value: 'SOURDOUGH' } })
+    fireEvent.change(screen.getByLabelText('Product family'), { target: { value: 'Sourdough loaf' } })
+    fireEvent.change(screen.getByLabelText('Category'), { target: { value: 'Bread' } })
+    fireEvent.change(screen.getByLabelText('Base unit'), { target: { value: 'loaf' } })
+    fireEvent.change(screen.getByLabelText('SKU'), { target: { value: 'SOUR-LOAF' } })
+    fireEvent.change(screen.getByLabelText('Variant name'), { target: { value: 'Sourdough loaf' } })
+    fireEvent.change(screen.getByLabelText('Sale unit'), { target: { value: 'loaf' } })
+    fireEvent.change(screen.getByLabelText('Price (UGX)'), { target: { value: '5000' } })
+    const file = new File(['image'], 'sourdough.webp', { type: 'image/webp' })
+    fireEvent.change(screen.getByLabelText('Choose product image'), { target: { files: [file] } })
+    fireEvent.click(screen.getByRole('button', { name: 'Create product' }))
+
+    await waitFor(() => expect(imageApi.createBakeryProductFamily.mock.calls[0]?.[0]).toEqual(expect.objectContaining({
+      code: 'SOURDOUGH',
+      baseUnit: 'loaf',
+      variants: [expect.objectContaining({
+        sku: 'SOUR-LOAF',
+        name: 'Sourdough loaf',
+        saleUnit: 'loaf',
+        unitsPerSaleUnit: 1,
+        lowStockThreshold: 10,
+      })],
+    })))
+    await waitFor(() => expect(imageApi.uploadBakeryProductImage).toHaveBeenCalledWith(createdFamily.id, file))
+    await waitFor(() => expect(imageApi.updateBakeryProductFamily).toHaveBeenCalledWith(createdFamily.id, {
+      storefront: {
+        images: [{
+          url: 'https://res.cloudinary.com/demo/image/upload/sourdough.webp',
+          publicId: `family-${family.id}-image-123`,
+          altText: 'Sourdough loaf',
+          sortOrder: 0,
+        }],
+      },
+    }))
   })
 
   it('rejects unsupported image files before starting an upload', async () => {

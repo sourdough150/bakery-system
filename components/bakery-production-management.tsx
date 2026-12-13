@@ -6,7 +6,6 @@ import { ArrowLeft, ImagePlus, PackageCheck, Plus, RefreshCw, Search, Trash2, Up
 import { createId } from '@/lib/erp'
 import {
   adjustBakeryFinishedStockLot,
-  addBakeryVariant,
   completeBakeryProductionBatch,
   createBakeryProductFamily,
   createBakeryProductionBatch,
@@ -25,6 +24,7 @@ import {
   reserveBakeryFinishedStockReceiptReference,
   writeOffFinishedStockLot,
   type BakeryProductFamily,
+  type BakeryProductVariant,
   type ProductionMaterial,
 } from '@/lib/user-api'
 
@@ -36,6 +36,10 @@ type Props = {
 
 type IngredientDraft = { materialId: string; quantity: string }
 type PackagingDraft = { materialId: string; quantity: string }
+type VariantFieldValues = Pick<
+  BakeryProductVariant,
+  'name' | 'saleUnit' | 'unitsPerSaleUnit' | 'price' | 'lowStockThreshold' | 'active'
+> & { sku?: string }
 const key = ['bakery-production']
 const inputClass = 'mt-1.5 w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm outline-none focus:border-primary focus:ring-2 focus:ring-ring/30 disabled:bg-slate-50'
 const today = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Kampala', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())
@@ -227,6 +231,82 @@ function PackagingMaterialsFields({ materials, prefix }: { materials: Production
   </section>
 }
 
+function VariantFields({
+  prefix,
+  variant,
+  includeSku = false,
+  includeActive = false,
+  compact = false,
+  ariaPrefix,
+}: {
+  prefix: string
+  variant?: Partial<VariantFieldValues>
+  includeSku?: boolean
+  includeActive?: boolean
+  compact?: boolean
+  ariaPrefix?: string
+}) {
+  const fieldName = (field: string) => prefix
+    ? `${prefix}${field}`
+    : `${field.slice(0, 1).toLowerCase()}${field.slice(1)}`
+  const ariaLabel = (label: string) => ariaPrefix ? `${ariaPrefix}${label}` : undefined
+  return <div className={`grid gap-3 ${compact ? 'grid-cols-2 sm:grid-cols-3' : 'sm:grid-cols-2'}`}>
+    {includeSku && <Field label="SKU"><input required name={fieldName('Sku')} defaultValue={variant?.sku ?? ''} maxLength={40} className={inputClass} aria-label={ariaLabel('SKU')} /></Field>}
+    <Field label="Variant name"><input required name={fieldName('Name')} defaultValue={variant?.name ?? ''} maxLength={160} className={inputClass} aria-label={ariaLabel('variant name')} /></Field>
+    <Field label="Sale unit"><input required name={fieldName('SaleUnit')} defaultValue={variant?.saleUnit ?? ''} maxLength={40} className={inputClass} aria-label={ariaLabel('sale unit')} /></Field>
+    <Field label="Base units per sale unit"><input required name={fieldName('UnitsPerSaleUnit')} type="number" min="1" step="1" defaultValue={variant?.unitsPerSaleUnit ?? 1} className={inputClass} aria-label={ariaLabel('base units per sale unit')} /></Field>
+    <Field label="Price (UGX)"><input required name={fieldName('Price')} type="number" min="1" step="1" defaultValue={variant?.price ?? ''} className={inputClass} aria-label={ariaLabel('price')} /></Field>
+    <Field label="Low-stock threshold"><input required name={fieldName('LowStockThreshold')} type="number" min="0" step="1" defaultValue={variant?.lowStockThreshold ?? 10} className={inputClass} aria-label={ariaLabel('low-stock threshold')} /></Field>
+    {includeActive && <Field label="Variant status"><select name={fieldName('Active')} defaultValue={variant?.active === false ? 'false' : 'true'} className={inputClass} aria-label={ariaLabel('variant status')}><option value="true">Active</option><option value="false">Inactive</option></select></Field>}
+  </div>
+}
+
+function ProductFamilyFields({
+  mode,
+  family,
+  disabled = false,
+}: {
+  mode: 'create' | 'edit'
+  family?: BakeryProductFamily
+  disabled?: boolean
+}) {
+  const isCreate = mode === 'create'
+  return <section className="space-y-3 rounded-xl border border-slate-200 bg-white p-4">
+    <h3 className="text-sm font-bold">Product family details</h3>
+    <div className="grid gap-3 sm:grid-cols-2">
+      <Field label="Family code"><input required={isCreate} name="code" defaultValue={family?.code ?? ''} maxLength={40} readOnly={!isCreate} className={inputClass} disabled={disabled} /></Field>
+      <Field label="Base unit"><input required={isCreate} name="baseUnit" defaultValue={family?.baseUnit ?? ''} maxLength={24} readOnly={!isCreate} className={inputClass} disabled={disabled} /></Field>
+      <Field label="Product family"><input required name="name" defaultValue={family?.name ?? ''} maxLength={160} className={inputClass} disabled={disabled} /></Field>
+      <Field label="Category"><input required name="category" defaultValue={family?.category ?? ''} maxLength={80} placeholder="Bread, cookies…" className={inputClass} disabled={disabled} /></Field>
+      <Field label="Flavour"><input name="flavour" defaultValue={family?.flavour ?? ''} maxLength={80} placeholder="Optional" className={inputClass} disabled={disabled} /></Field>
+      <Field label="Shelf life (days)"><input required name="shelfLifeDays" type="number" min="0.25" max="365" step="0.25" defaultValue={family?.shelfLifeDays ?? 2} className={inputClass} disabled={disabled} /></Field>
+      <Field label="Date label"><select name="dateLabelType" defaultValue={family?.dateLabelType ?? 'best_before'} className={inputClass} disabled={disabled}><option value="best_before">Best before</option><option value="use_by">Use by</option></select></Field>
+      <Field label="Storage guidance"><input name="storageInstructions" defaultValue={family?.storageInstructions ?? ''} maxLength={500} className={inputClass} disabled={disabled} /></Field>
+    </div>
+    <Field label="Website slug (optional)">
+      <input
+        name="storefrontSlug"
+        defaultValue={family?.storefront.slug ?? ''}
+        maxLength={120}
+        pattern="[a-z0-9]+(?:-[a-z0-9]+)*"
+        placeholder="classic-country-loaf"
+        className={inputClass}
+        disabled={disabled}
+      />
+    </Field>
+    <Field label="Website description (optional)">
+      <textarea
+        name="storefrontDescription"
+        defaultValue={family?.storefront.description ?? ''}
+        maxLength={2000}
+        rows={3}
+        className={inputClass}
+        disabled={disabled}
+      />
+    </Field>
+  </section>
+}
+
 function ingredientsFromFamily(family?: BakeryProductFamily): IngredientDraft[] {
   return family?.recipe?.ingredients.map((line) => ({
     materialId: line.materialId,
@@ -243,6 +323,7 @@ export default function BakeryProductionManagement({ canManage, canManageInvento
   const [stockTab, setStockTab] = useState<StockTab>('movements')
   const [productDrawerOpen, setProductDrawerOpen] = useState(false)
   const [productDrawerMode, setProductDrawerMode] = useState<'create' | 'edit'>('create')
+  const [newVariantDrafts, setNewVariantDrafts] = useState<string[]>([])
   const drawerCloseButton = useRef<HTMLButtonElement>(null)
   const [familyId, setFamilyId] = useState('')
   const [batchId, setBatchId] = useState('')
@@ -256,9 +337,7 @@ export default function BakeryProductionManagement({ canManage, canManageInvento
   const [familyImageAltText, setFamilyImageAltText] = useState('')
   const [familyImageError, setFamilyImageError] = useState('')
   const [imageCleanupPending, setImageCleanupPending] = useState(0)
-  const [storefrontSlugDraft, setStorefrontSlugDraft] = useState('')
-  const [storefrontDescriptionDraft, setStorefrontDescriptionDraft] = useState('')
-  const [storefrontError, setStorefrontError] = useState('')
+  const [productProfileError, setProductProfileError] = useState('')
   const familyImageInput = useRef<HTMLInputElement>(null)
   const [ingredientDrafts, setIngredientDrafts] = useState<IngredientDraft[]>([{ materialId: '', quantity: '' }])
   const [actualDrafts, setActualDrafts] = useState<Record<string, string>>({})
@@ -338,6 +417,11 @@ export default function BakeryProductionManagement({ canManage, canManageInvento
   ])
   const openCreateProduct = () => {
     setMessage('')
+    setNewVariantDrafts([])
+    setProductProfileError('')
+    setFamilyImageFile(null)
+    setFamilyImageAltText('')
+    setFamilyImageError('')
     setProductDrawerMode('create')
     setProductDrawerOpen(true)
   }
@@ -347,8 +431,11 @@ export default function BakeryProductionManagement({ canManage, canManageInvento
   }
   const openEditProduct = (item: BakeryProductFamily) => {
     setFamilyId(item.id)
-    setStorefrontSlugDraft(item.storefront.slug || '')
-    setStorefrontDescriptionDraft(item.storefront.description || '')
+    setNewVariantDrafts([])
+    setProductProfileError('')
+    setFamilyImageFile(null)
+    setFamilyImageAltText(item.storefront.images[0]?.altText || item.name)
+    setFamilyImageError('')
     setProductDrawerMode('edit')
     setMessage('')
     setProductDrawerOpen(true)
@@ -375,8 +462,6 @@ export default function BakeryProductionManagement({ canManage, canManageInvento
     if (!familyId && families.length) {
       const selectedFamily = families.find((item) => item.active) ?? families[0]
       setFamilyId(selectedFamily.id)
-      setStorefrontSlugDraft(selectedFamily.storefront.slug || '')
-      setStorefrontDescriptionDraft(selectedFamily.storefront.description || '')
     }
   }, [families, familyId])
 
@@ -401,7 +486,7 @@ export default function BakeryProductionManagement({ canManage, canManageInvento
     setFamilyImageFile(null)
     setFamilyImageError('')
     setImageCleanupPending(family?.imageCleanupPending ?? 0)
-    setStorefrontError('')
+    setProductProfileError('')
   }, [family?.id])
 
   useEffect(() => {
@@ -420,10 +505,7 @@ export default function BakeryProductionManagement({ canManage, canManageInvento
 
   useEffect(() => {
     if (batch && batch.familyId !== familyId) {
-      const selectedFamily = families.find((item) => item.id === batch.familyId)
       setFamilyId(batch.familyId)
-      setStorefrontSlugDraft(selectedFamily?.storefront.slug || '')
-      setStorefrontDescriptionDraft(selectedFamily?.storefront.description || '')
     }
   }, [batch?.id, batch?.familyId, familyId, families])
 
@@ -435,11 +517,21 @@ export default function BakeryProductionManagement({ canManage, canManageInvento
     mutationFn: createBakeryProductFamily,
     onSuccess: async ({ family: created }) => {
       setFamilyId(created.id)
-      setStorefrontSlugDraft(created.storefront.slug || '')
-      setStorefrontDescriptionDraft(created.storefront.description || '')
-      setProductDrawerOpen(false)
-      setMessage(`${created.name} and its first sellable variant were created.`)
+      if (familyImageFile) {
+        setProductDrawerMode('edit')
+        setMessage(`${created.name} and its first sellable variant were created. Uploading the selected image…`)
+      } else {
+        setProductDrawerOpen(false)
+        setMessage(`${created.name} and its first sellable variant were created.`)
+      }
       await refresh()
+      if (familyImageFile) {
+        saveFamilyImage.mutate({
+          id: created.id,
+          file: familyImageFile,
+          altText: familyImageAltText.trim() || created.name,
+        })
+      }
     },
     onError: (error) => setMessage(errorMessage(error)),
   })
@@ -449,12 +541,7 @@ export default function BakeryProductionManagement({ canManage, canManageInvento
       try {
         const result = await updateBakeryProductFamily(id, {
           storefront: {
-            published: family?.storefront.published ?? false,
-            slug: family?.storefront.slug,
-            description: family?.storefront.description ?? '',
             images: [{ url: upload.url, publicId: upload.publicId, altText, sortOrder: 0 }],
-            ingredientsStatement: family?.storefront.ingredientsStatement ?? '',
-            allergens: family?.storefront.allergens ?? [],
           },
         })
         return result
@@ -485,16 +572,7 @@ export default function BakeryProductionManagement({ canManage, canManageInvento
     },
   })
   const removeFamilyImage = useMutation({
-    mutationFn: async (id: string) => updateBakeryProductFamily(id, {
-      storefront: {
-        published: family?.storefront.published ?? false,
-        slug: family?.storefront.slug,
-        description: family?.storefront.description ?? '',
-        images: [],
-        ingredientsStatement: family?.storefront.ingredientsStatement ?? '',
-        allergens: family?.storefront.allergens ?? [],
-      },
-    }),
+    mutationFn: async (id: string) => updateBakeryProductFamily(id, { storefront: { images: [] } }),
     onSuccess: async ({ imageCleanupPending: pending = 0 }) => {
       setImageCleanupPending(pending)
       setFamilyImageError('')
@@ -525,17 +603,16 @@ export default function BakeryProductionManagement({ canManage, canManageInvento
     },
     onError: (error) => setMessage(errorMessage(error)),
   })
-  const saveStorefrontDetails = useMutation({
+  const saveProductProfile = useMutation({
     mutationFn: ({ id, input }: { id: string; input: Parameters<typeof updateBakeryProductFamily>[1] }) =>
       updateBakeryProductFamily(id, input),
     onSuccess: async ({ family: updated }) => {
-      setStorefrontSlugDraft(updated.storefront.slug || '')
-      setStorefrontDescriptionDraft(updated.storefront.description || '')
-      setStorefrontError('')
-      setMessage(`${updated.name} website details saved.`)
+      setProductProfileError('')
+      setNewVariantDrafts([])
+      setMessage(`${updated.name} product profile saved.`)
       await refresh()
     },
-    onError: (error) => setStorefrontError(errorMessage(error)),
+    onError: (error) => setProductProfileError(errorMessage(error)),
   })
   const retryImageCleanup = useMutation({
     mutationFn: retryBakeryProductImageCleanup,
@@ -548,14 +625,6 @@ export default function BakeryProductionManagement({ canManage, canManageInvento
       await refresh()
     },
     onError: (error) => setFamilyImageError(errorMessage(error)),
-  })
-  const addVariant = useMutation({
-    mutationFn: ({ id, input }: { id: string; input: Parameters<typeof addBakeryVariant>[1] }) => addBakeryVariant(id, input),
-    onSuccess: async ({ variant }) => {
-      setMessage(`Sellable variant ${variant.sku} was added.`)
-      await refresh()
-    },
-    onError: (error) => setMessage(errorMessage(error)),
   })
   const updateVariant = useMutation({
     mutationFn: ({ id, input }: { id: string; input: Parameters<typeof updateBakeryProductVariant>[1] }) => updateBakeryProductVariant(id, input),
@@ -665,34 +734,71 @@ export default function BakeryProductionManagement({ canManage, canManageInvento
         description: String(form.get('storefrontDescription')).trim(),
       },
       variants: [{
-        sku: String(form.get('sku')).trim(),
-        name: String(form.get('variantName')).trim(),
-        saleUnit: String(form.get('saleUnit')).trim(),
-        unitsPerSaleUnit: Number(form.get('unitsPerSaleUnit')),
-        price: Number(form.get('price')),
+        sku: String(form.get('firstVariantSku')).trim(),
+        name: String(form.get('firstVariantName')).trim(),
+        saleUnit: String(form.get('firstVariantSaleUnit')).trim(),
+        unitsPerSaleUnit: Number(form.get('firstVariantUnitsPerSaleUnit')),
+        price: Number(form.get('firstVariantPrice')),
+        lowStockThreshold: Number(form.get('firstVariantLowStockThreshold')),
         packagingMaterials: packagingMaterialsFromForm(form, 'familyPackaging'),
       }],
     })
   }
 
-  const submitStorefrontDetails = (event: FormEvent<HTMLFormElement>) => {
+  const submitProductProfile = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     if (!family) return
     const form = new FormData(event.currentTarget)
-    setStorefrontError('')
-    saveStorefrontDetails.mutate({
+    setProductProfileError('')
+    const updates = family.variants.flatMap((variant) => {
+      const prefix = `variant-${variant.id}-`
+      const values = {
+        name: String(form.get(`${prefix}Name`)).trim(),
+        saleUnit: String(form.get(`${prefix}SaleUnit`)).trim(),
+        unitsPerSaleUnit: Number(form.get(`${prefix}UnitsPerSaleUnit`)),
+        price: Number(form.get(`${prefix}Price`)),
+        lowStockThreshold: Number(form.get(`${prefix}LowStockThreshold`)),
+        active: String(form.get(`${prefix}Active`)) === 'true',
+      }
+      const changes: Partial<Omit<VariantFieldValues, 'sku'>> = {}
+      if (values.name !== variant.name) changes.name = values.name
+      if (values.saleUnit !== variant.saleUnit) changes.saleUnit = values.saleUnit
+      if (values.unitsPerSaleUnit !== variant.unitsPerSaleUnit) changes.unitsPerSaleUnit = values.unitsPerSaleUnit
+      if (values.price !== variant.price) changes.price = values.price
+      if (values.lowStockThreshold !== variant.lowStockThreshold) changes.lowStockThreshold = values.lowStockThreshold
+      if (values.active !== variant.active) changes.active = values.active
+      return Object.keys(changes).length ? [{ id: variant.id, ...changes }] : []
+    })
+    const additions = newVariantDrafts.map((draftId) => {
+      const prefix = `addition-${draftId}-`
+      return {
+        sku: String(form.get(`${prefix}Sku`)).trim(),
+        name: String(form.get(`${prefix}Name`)).trim(),
+        saleUnit: String(form.get(`${prefix}SaleUnit`)).trim(),
+        unitsPerSaleUnit: Number(form.get(`${prefix}UnitsPerSaleUnit`)),
+        price: Number(form.get(`${prefix}Price`)),
+        lowStockThreshold: Number(form.get(`${prefix}LowStockThreshold`)),
+        packagingMaterials: packagingMaterialsFromForm(form, `${prefix}Packaging-`),
+      }
+    })
+    saveProductProfile.mutate({
       id: family.id,
       input: {
-        name: String(form.get('familyName')).trim(),
-        category: String(form.get('familyCategory')).trim(),
-        flavour: String(form.get('familyFlavour')).trim(),
+        name: String(form.get('name')).trim(),
+        category: String(form.get('category')).trim(),
+        flavour: String(form.get('flavour')).trim(),
         shelfLifeDays: Number(form.get('shelfLifeDays')),
         dateLabelType: String(form.get('dateLabelType')) as 'best_before' | 'use_by',
         storageInstructions: String(form.get('storageInstructions')).trim(),
         storefront: {
-          ...(storefrontSlugDraft.trim() ? { slug: storefrontSlugDraft.trim() } : {}),
-          description: storefrontDescriptionDraft.trim(),
+          ...(String(form.get('storefrontSlug')).trim()
+            ? { slug: String(form.get('storefrontSlug')).trim() }
+            : {}),
+          description: String(form.get('storefrontDescription')).trim(),
         },
+        ...(updates.length || additions.length
+          ? { variantChanges: { updates, additions } }
+          : {}),
       },
     })
   }
@@ -725,25 +831,6 @@ export default function BakeryProductionManagement({ canManage, canManageInvento
     })
   }
 
-  const submitVariant = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault()
-    if (!family) return
-    const form = new FormData(event.currentTarget)
-    setMessage('')
-    addVariant.mutate({
-      id: family.id,
-      input: {
-        sku: String(form.get('sku')).trim(),
-        name: String(form.get('name')).trim(),
-        saleUnit: String(form.get('saleUnit')).trim(),
-        unitsPerSaleUnit: Number(form.get('unitsPerSaleUnit')),
-        price: Number(form.get('price')),
-        packagingMaterials: packagingMaterialsFromForm(form, 'variantPackaging'),
-      },
-    })
-    event.currentTarget.reset()
-  }
-
   const submitVariantUpdate = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     const form = new FormData(event.currentTarget)
@@ -752,6 +839,8 @@ export default function BakeryProductionManagement({ canManage, canManageInvento
       id: String(form.get('variantId')),
       input: {
         name: String(form.get('name')).trim(),
+        saleUnit: String(form.get('saleUnit')).trim(),
+        unitsPerSaleUnit: Number(form.get('unitsPerSaleUnit')),
         price: Number(form.get('price')),
         lowStockThreshold: Number(form.get('lowStockThreshold')),
       },
@@ -1030,191 +1119,231 @@ export default function BakeryProductionManagement({ canManage, canManageInvento
                   </button>
                 </div>}
               </div>
-              <div className="mt-3 space-y-2 border-t border-slate-100 pt-3">
-                {item.variants.map((variant) => <div key={variant.id} className="flex flex-col gap-2 rounded-md bg-slate-50 p-2 sm:flex-row sm:items-center sm:justify-between">
-                  <div className="text-xs font-semibold text-slate-700">{variant.sku} · {variant.name}<span className="ml-1 font-normal text-slate-500">({variant.unitsPerSaleUnit} base {item.baseUnit} per {variant.saleUnit}) · {variant.active ? 'Active' : 'Inactive'}</span></div>
-                  {canManage && <div className="flex flex-wrap items-center gap-2">
-                    <form onSubmit={submitVariantUpdate} className="flex items-center gap-1">
-                      <input type="hidden" name="variantId" value={variant.id} />
-                      <input aria-label={`Variant name ${variant.sku}`} name="name" defaultValue={variant.name} maxLength={160} className="w-32 rounded border border-slate-200 bg-white px-2 py-1.5 text-xs" />
-                      <input aria-label={`Variant price ${variant.sku}`} name="price" type="number" min="1" step="1" defaultValue={variant.price} className="w-24 rounded border border-slate-200 bg-white px-2 py-1.5 text-xs" />
-                      <label className="flex items-center gap-1 text-[10px] font-medium text-slate-500">Low stock at
-                        <input aria-label={`Low-stock threshold for ${variant.sku}`} name="lowStockThreshold" type="text" inputMode="numeric" pattern="[0-9]+" required defaultValue={variant.lowStockThreshold ?? 10} className="w-16 rounded border border-slate-200 bg-white px-2 py-1.5 text-xs text-slate-800" />
-                        {variant.saleUnit}
-                      </label>
-                      <button type="submit" disabled={busy} className="rounded border border-slate-200 bg-white px-2 py-1.5 text-xs font-semibold disabled:opacity-40">Save</button>
-                    </form>
-                    <button type="button" disabled={busy} onClick={() => updateVariant.mutate({ id: variant.id, input: { active: !variant.active } })} className="rounded border border-slate-200 bg-white px-2 py-1.5 text-xs font-semibold disabled:opacity-40">{variant.active ? 'Deactivate' : 'Activate'}</button>
-                  </div>}
-                </div>)}
-              </div>
+              <section className="mt-3 border-t border-slate-100 pt-3" aria-label={`${item.name} sellable variants`}>
+                <h4 className="mb-2 flex items-center justify-between text-xs font-semibold text-slate-700">
+                  <span>Sellable variants</span>
+                  <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-medium text-slate-600">{item.variants.length}</span>
+                </h4>
+                <ul className="space-y-2">
+                  {item.variants.map((variant) => <li key={variant.id} className="rounded-lg border border-slate-200 bg-white p-3">
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-600">{variant.sku}</span>
+                          <span className="text-xs font-semibold text-slate-800">{variant.name}</span>
+                        </div>
+                      </div>
+                      <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${variant.active ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-500'}`}>
+                        {variant.active ? 'Active' : 'Inactive'}
+                      </span>
+                    </div>
+                    <dl className="mt-3 grid grid-cols-2 gap-2 text-[11px] sm:grid-cols-4">
+                      <div className="rounded-md bg-slate-50 px-2 py-1.5">
+                        <dt className="text-slate-500">Sale unit</dt>
+                        <dd className="mt-0.5 font-medium text-slate-800">{variant.saleUnit}</dd>
+                      </div>
+                      <div className="rounded-md bg-slate-50 px-2 py-1.5">
+                        <dt className="text-slate-500">Units per sale unit</dt>
+                        <dd className="mt-0.5 font-medium text-slate-800">{variant.unitsPerSaleUnit} {item.baseUnit}</dd>
+                      </div>
+                      <div className="rounded-md bg-slate-50 px-2 py-1.5">
+                        <dt className="text-slate-500">Price</dt>
+                        <dd className="mt-0.5 font-medium text-slate-800">UGX {variant.price.toLocaleString('en-UG')}</dd>
+                      </div>
+                      <div className="rounded-md bg-slate-50 px-2 py-1.5">
+                        <dt className="text-slate-500">Low-stock threshold</dt>
+                        <dd className="mt-0.5 font-medium text-slate-800">{variant.lowStockThreshold} {variant.saleUnit}</dd>
+                      </div>
+                    </dl>
+                    {canManage && <details className="mt-3 border-t border-slate-100 pt-2">
+                      <summary aria-label={`Edit variant ${variant.sku}`} className="cursor-pointer text-xs font-semibold text-primary">
+                        Edit variant
+                      </summary>
+                      <div className="mt-2 space-y-2">
+                        <form onSubmit={submitVariantUpdate} className="grid gap-2 rounded-md border border-slate-200 bg-slate-50 p-2 sm:grid-cols-2 lg:grid-cols-3">
+                          <input type="hidden" name="variantId" value={variant.id} />
+                          <VariantFields
+                            prefix=""
+                            variant={variant}
+                            compact
+                            ariaPrefix={`Quick edit ${variant.sku} `}
+                          />
+                          <button type="submit" disabled={busy} className="min-h-9 rounded border border-slate-200 bg-white px-2 py-1.5 text-xs font-semibold disabled:opacity-40 sm:col-span-2 lg:col-span-3">Save variant</button>
+                        </form>
+                        <button type="button" disabled={busy} onClick={() => updateVariant.mutate({ id: variant.id, input: { active: !variant.active } })} className="min-h-9 rounded border border-slate-200 bg-white px-2 py-1.5 text-xs font-semibold disabled:opacity-40">
+                          {variant.active ? 'Deactivate variant' : 'Activate variant'}
+                        </button>
+                      </div>
+                    </details>}
+                  </li>)}
+                </ul>
+              </section>
             </article>
           })}
         </div>
         : <div className="rounded-xl border border-dashed border-slate-300 bg-white p-8 text-center"><h4 className="text-sm font-semibold text-slate-800">{families.length ? 'No matching products' : 'No bakery products yet'}</h4><p className="mt-1 text-xs text-slate-500">{families.length ? 'Try another family, category, or SKU.' : 'Create a product family and first SKU to get started.'}</p>{canManage && !families.length && <button type="button" onClick={openCreateProduct} className="mt-4 min-h-10 rounded-lg bg-primary px-3 py-2 text-xs font-semibold text-primary-foreground">Create first product</button>}</div>}
     </section>}
 
-    {productDrawerOpen && canManage && <div className="fixed inset-0 z-[80] flex items-end justify-center bg-slate-950/45 sm:items-center sm:p-4" onMouseDown={(event) => { if (event.target === event.currentTarget && !createFamily.isPending && !saveStorefrontDetails.isPending && !saveFamilyImage.isPending && !addVariant.isPending) setProductDrawerOpen(false) }}>
+    {productDrawerOpen && canManage && <div className="fixed inset-0 z-[80] flex items-end justify-center bg-slate-950/45 sm:items-center sm:p-4" onMouseDown={(event) => { if (event.target === event.currentTarget && !createFamily.isPending && !saveProductProfile.isPending && !saveFamilyImage.isPending) setProductDrawerOpen(false) }}>
       <section role="dialog" aria-modal="true" aria-labelledby="product-drawer-title" className="max-h-[96dvh] w-full max-w-3xl overflow-y-auto rounded-t-2xl bg-white shadow-2xl sm:max-h-[92vh] sm:rounded-xl">
       <header className="sticky top-0 z-10 flex items-start justify-between gap-3 border-b border-slate-100 bg-white px-5 py-4">
       <div className="min-w-0"><h2 id="product-drawer-title" className="text-base font-bold text-slate-900">{productDrawerMode === 'create' ? 'Create bakery product' : `Edit ${family?.name ?? 'product profile'}`}</h2><p className="mt-1 text-xs text-slate-500">{productDrawerMode === 'create' ? 'Create a product family and its first sellable SKU.' : 'Update product details, image, and sellable SKUs.'}</p></div>
       <div className="flex shrink-0 items-center gap-2">
-        {productDrawerMode === 'edit' && family && <button type="submit" form={`product-details-${family.id}`} disabled={saveStorefrontDetails.isPending} className="min-h-9 rounded-lg bg-primary px-3 text-xs font-semibold text-primary-foreground disabled:opacity-40">{saveStorefrontDetails.isPending ? 'Saving…' : 'Save changes'}</button>}
-        <button ref={drawerCloseButton} type="button" aria-label="Close product drawer" onClick={() => setProductDrawerOpen(false)} disabled={createFamily.isPending || saveStorefrontDetails.isPending || saveFamilyImage.isPending || addVariant.isPending} className="grid size-9 shrink-0 place-items-center rounded-lg text-slate-500 hover:bg-slate-100 disabled:opacity-40"><X className="size-4" /></button>
+        {productDrawerMode === 'edit' && family && <button type="submit" form={`product-profile-${family.id}`} disabled={saveProductProfile.isPending || saveFamilyImage.isPending} className="min-h-9 rounded-lg bg-primary px-3 text-xs font-semibold text-primary-foreground disabled:opacity-40">{saveProductProfile.isPending ? 'Saving…' : 'Save changes'}</button>}
+        <button ref={drawerCloseButton} type="button" aria-label="Close product drawer" onClick={() => setProductDrawerOpen(false)} disabled={createFamily.isPending || saveProductProfile.isPending || saveFamilyImage.isPending} className="grid size-9 shrink-0 place-items-center rounded-lg text-slate-500 hover:bg-slate-100 disabled:opacity-40"><X className="size-4" /></button>
       </div>
       </header>
       <div className="space-y-4 p-4 sm:p-5">
       {productDrawerMode === 'create' && <form onSubmit={submitFamily} className="space-y-4">
         <h3 className="flex items-center gap-2 text-sm font-bold"><PackageCheck className="size-4 text-primary" /> Create product family and first SKU</h3>
-        <div className="grid gap-3 sm:grid-cols-2">
-          <Field label="Family code"><input required name="code" maxLength={40} className={inputClass} /></Field>
-          <Field label="Product family"><input required name="name" maxLength={160} className={inputClass} /></Field>
-          <Field label="Category"><input required name="category" maxLength={80} placeholder="Bread, cookies…" className={inputClass} /></Field>
-          <Field label="Flavour"><input name="flavour" maxLength={80} placeholder="Optional" className={inputClass} /></Field>
-          <Field label="Website slug (optional)"><input name="storefrontSlug" maxLength={120} pattern="[a-z0-9]+(?:-[a-z0-9]+)*" placeholder="classic-country-loaf" className={inputClass} /></Field>
-          <Field label="Website description (optional)"><textarea name="storefrontDescription" maxLength={2000} rows={2} className={inputClass} /></Field>
-          <Field label="Base unit"><input required name="baseUnit" maxLength={24} placeholder="piece" className={inputClass} /></Field>
-          <Field label="Shelf life (days)"><input required name="shelfLifeDays" type="number" min="0.25" max="365" step="0.25" defaultValue="2" className={inputClass} /></Field>
-          <Field label="Date label"><select name="dateLabelType" className={inputClass}><option value="best_before">Best before</option><option value="use_by">Use by</option></select></Field>
-          <Field label="Storage guidance"><input name="storageInstructions" maxLength={500} className={inputClass} /></Field>
-          <Field label="First SKU"><input required name="sku" maxLength={40} className={inputClass} /></Field>
-          <Field label="Variant name"><input required name="variantName" maxLength={160} placeholder="12-piece pack" className={inputClass} /></Field>
-          <Field label="Sale unit"><input required name="saleUnit" maxLength={40} placeholder="pack" className={inputClass} /></Field>
-          <Field label="Base units per sale unit"><input required name="unitsPerSaleUnit" type="number" min="1" step="1" defaultValue="1" className={inputClass} /></Field>
-          <Field label="Price (UGX)"><input required name="price" type="number" min="1" step="1" className={inputClass} /></Field>
+        <ProductFamilyFields mode="create" />
+        <section className="space-y-3 rounded-xl border border-slate-200 bg-white p-4">
+          <h3 className="text-sm font-bold">First sellable variant</h3>
+          <VariantFields prefix="firstVariant" includeSku />
           <PackagingMaterialsFields materials={packagingMaterials} prefix="familyPackaging" />
-        </div>
+        </section>
+        <section className="space-y-2 rounded-xl border border-slate-200 bg-white p-4">
+          <h3 className="flex items-center gap-2 text-sm font-bold"><ImagePlus className="size-4 text-primary" /> Product image (optional)</h3>
+          <p className="text-[11px] text-slate-500">The image will upload after the product is created. JPEG, PNG, or WebP · up to 5 MB.</p>
+          {familyImagePreview && <img src={familyImagePreview} alt={familyImageAltText || 'Product image preview'} className="size-24 rounded-lg border border-slate-200 object-cover" />}
+          <label className="block text-xs font-semibold text-slate-600">Image alt text
+            <input value={familyImageAltText} onChange={(event) => setFamilyImageAltText(event.target.value)} maxLength={240} className={inputClass} />
+          </label>
+          <input
+            ref={familyImageInput}
+            type="file"
+            accept="image/jpeg,image/png,image/webp"
+            aria-label="Choose product image"
+            onChange={selectFamilyImage}
+            disabled={createFamily.isPending}
+            className="block text-xs"
+          />
+          {familyImageError && <p role="alert" className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">{familyImageError}</p>}
+        </section>
         {message && <p role="status" className="text-xs text-amber-800">{message}</p>}
         <div className="flex justify-end gap-2 border-t border-slate-100 pt-4"><button type="button" onClick={() => setProductDrawerOpen(false)} disabled={createFamily.isPending} className="min-h-10 rounded-lg border border-slate-200 px-4 text-xs font-semibold">Cancel</button><button type="submit" disabled={createFamily.isPending} className="min-h-10 rounded-lg bg-primary px-4 text-xs font-semibold text-primary-foreground disabled:opacity-40">{createFamily.isPending ? 'Saving…' : 'Create product'}</button></div>
       </form>}
 
-      {productDrawerMode === 'edit' && <div className="space-y-4">
-        <form id={`product-details-${family?.id ?? 'none'}`} key={`family-details-${family?.id ?? 'none'}`} onSubmit={submitStorefrontDetails} className="space-y-3 rounded-xl border border-slate-200 bg-white p-4">
-          <div>
-            <h3 className="text-sm font-bold">Website product details</h3>
-            <p className="mt-1 text-[11px] text-slate-500">Family and date-label changes apply to future batches; existing recipe and lot snapshots remain unchanged.</p>
-          </div>
-          {family ? <>
-            <div className="grid gap-3 sm:grid-cols-2">
-              <Field label="Family name"><input required name="familyName" defaultValue={family.name} maxLength={160} className={inputClass} disabled={!canManage || saveStorefrontDetails.isPending} /></Field>
-              <Field label="Category"><input required name="familyCategory" defaultValue={family.category} maxLength={80} className={inputClass} disabled={!canManage || saveStorefrontDetails.isPending} /></Field>
-              <Field label="Flavour"><input name="familyFlavour" defaultValue={family.flavour} maxLength={80} className={inputClass} disabled={!canManage || saveStorefrontDetails.isPending} /></Field>
-              <Field label="Shelf life (days)"><input required name="shelfLifeDays" type="number" min="0.25" max="365" step="0.25" defaultValue={family.shelfLifeDays} className={inputClass} disabled={!canManage || saveStorefrontDetails.isPending} /></Field>
-              <Field label="Date label"><select name="dateLabelType" defaultValue={family.dateLabelType} className={inputClass} disabled={!canManage || saveStorefrontDetails.isPending}><option value="best_before">Best before</option><option value="use_by">Use by</option></select></Field>
-              <Field label="Storage guidance"><input name="storageInstructions" defaultValue={family.storageInstructions} maxLength={500} className={inputClass} disabled={!canManage || saveStorefrontDetails.isPending} /></Field>
-            </div>
-            <Field label="Website slug">
-              <input
-                value={storefrontSlugDraft}
-                onChange={(event) => setStorefrontSlugDraft(event.target.value)}
-                maxLength={120}
-                pattern="[a-z0-9]+(?:-[a-z0-9]+)*"
-                placeholder="classic-country-loaf"
-                className={inputClass}
-                disabled={!canManage || saveStorefrontDetails.isPending}
-              />
-            </Field>
-            <Field label="Website description">
-              <textarea
-                value={storefrontDescriptionDraft}
-                onChange={(event) => setStorefrontDescriptionDraft(event.target.value)}
-                maxLength={2000}
-                rows={3}
-                className={inputClass}
-                disabled={!canManage || saveStorefrontDetails.isPending}
-              />
-            </Field>
-            {storefrontError && <p role="alert" className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">{storefrontError}</p>}
-          </> : <p className="rounded-lg bg-slate-50 p-3 text-xs text-slate-500">Select a product family to edit its website details.</p>}
-        </form>
+      {productDrawerMode === 'edit' && family && <form
+        id={`product-profile-${family.id}`}
+        key={`product-profile-${family.id}`}
+        onSubmit={submitProductProfile}
+        className="space-y-4"
+      >
+        <div>
+          <ProductFamilyFields mode="edit" family={family} disabled={saveProductProfile.isPending} />
+          <p className="mt-2 px-1 text-[11px] text-slate-500">Family and unit-definition changes apply to future work; existing recipe, order, sale, batch, and lot snapshots remain unchanged.</p>
+        </div>
 
         <section className="space-y-3 rounded-xl border border-slate-200 bg-white p-4">
           <div>
             <h3 className="flex items-center gap-2 text-sm font-bold"><ImagePlus className="size-4 text-primary" /> Product profile image</h3>
             <p className="mt-1 text-[11px] text-slate-500">One primary image for the selected product family · JPEG, PNG, or WebP · up to 5 MB.</p>
           </div>
-          {family ? <>
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-start">
-              <div className="grid size-32 shrink-0 place-items-center overflow-hidden rounded-lg border border-slate-200 bg-slate-50 text-slate-400">
-                {(familyImagePreview || family.storefront.images[0]?.url)
-                  ? <img
-                    src={familyImagePreview || family.storefront.images[0]?.url || ''}
-                    alt={familyImageAltText || family.name}
-                    className="size-full object-cover"
-                  />
-                  : <ImagePlus className="size-8" />}
-              </div>
-              <div className="min-w-0 flex-1 space-y-3">
-                <p className="text-xs font-semibold text-slate-700">{family.name}</p>
-                <label className="block text-xs font-semibold text-slate-600">Image alt text
-                  <input
-                    value={familyImageAltText}
-                    onChange={(event) => setFamilyImageAltText(event.target.value)}
-                    maxLength={240}
-                    className={inputClass}
-                  />
-                </label>
-                <input
-                  ref={familyImageInput}
-                  type="file"
-                  accept="image/jpeg,image/png,image/webp"
-                  aria-label="Choose product image"
-                  onChange={selectFamilyImage}
-                  disabled={saveFamilyImage.isPending || !canManage}
-                  className="sr-only"
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-start">
+            <div className="grid size-32 shrink-0 place-items-center overflow-hidden rounded-lg border border-slate-200 bg-slate-50 text-slate-400">
+              {(familyImagePreview || family.storefront.images[0]?.url)
+                ? <img
+                  src={familyImagePreview || family.storefront.images[0]?.url || ''}
+                  alt={familyImageAltText || family.name}
+                  className="size-full object-cover"
                 />
-                <div className="flex flex-wrap gap-2">
-                  <button
-                    type="button"
-                    onClick={() => familyImageInput.current?.click()}
-                    disabled={saveFamilyImage.isPending || !canManage}
-                    className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-slate-200 px-3 text-xs font-semibold disabled:opacity-40"
-                  >
-                    <Upload className="size-3.5" /> Choose image
-                  </button>
-                  {familyImageFile && <button
-                    type="button"
-                    onClick={submitFamilyImage}
-                    disabled={saveFamilyImage.isPending || !canManage}
-                    className="min-h-9 rounded-lg bg-primary px-3 text-xs font-semibold text-primary-foreground disabled:opacity-40"
-                  >
-                    {saveFamilyImage.isPending ? 'Uploading…' : 'Upload image'}
-                  </button>}
-                  {!familyImageFile && family.storefront.images[0] && <button
-                    type="button"
-                    onClick={() => removeFamilyImage.mutate(family.id)}
-                    disabled={removeFamilyImage.isPending || !canManage}
-                    className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-rose-200 px-3 text-xs font-semibold text-rose-700 disabled:opacity-40"
-                  >
-                    <Trash2 className="size-3.5" /> {removeFamilyImage.isPending ? 'Removing…' : 'Remove image'}
-                  </button>}
-                </div>
+                : <ImagePlus className="size-8" />}
+            </div>
+            <div className="min-w-0 flex-1 space-y-3">
+              <p className="text-xs font-semibold text-slate-700">{family.name}</p>
+              <label className="block text-xs font-semibold text-slate-600">Image alt text
+                <input
+                  value={familyImageAltText}
+                  onChange={(event) => setFamilyImageAltText(event.target.value)}
+                  maxLength={240}
+                  className={inputClass}
+                />
+              </label>
+              <input
+                ref={familyImageInput}
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                aria-label="Choose product image"
+                onChange={selectFamilyImage}
+                disabled={saveFamilyImage.isPending || !canManage}
+                className="sr-only"
+              />
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => familyImageInput.current?.click()}
+                  disabled={saveFamilyImage.isPending || !canManage}
+                  className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-slate-200 px-3 text-xs font-semibold disabled:opacity-40"
+                >
+                  <Upload className="size-3.5" /> Choose image
+                </button>
+                {familyImageFile && <button
+                  type="button"
+                  onClick={submitFamilyImage}
+                  disabled={saveFamilyImage.isPending || !canManage}
+                  className="min-h-9 rounded-lg bg-primary px-3 text-xs font-semibold text-primary-foreground disabled:opacity-40"
+                >
+                  {saveFamilyImage.isPending ? 'Uploading…' : 'Upload image'}
+                </button>}
+                {!familyImageFile && family.storefront.images[0] && <button
+                  type="button"
+                  onClick={() => removeFamilyImage.mutate(family.id)}
+                  disabled={removeFamilyImage.isPending || !canManage}
+                  className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-rose-200 px-3 text-xs font-semibold text-rose-700 disabled:opacity-40"
+                >
+                  <Trash2 className="size-3.5" /> {removeFamilyImage.isPending ? 'Removing…' : 'Remove image'}
+                </button>}
               </div>
             </div>
-            {familyImageError && <p role="alert" className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">{familyImageError}</p>}
-            {imageCleanupPending > 0 && <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2">
-              <p className="text-xs text-amber-900">{imageCleanupPending} previous image{imageCleanupPending === 1 ? '' : 's'} still need Cloudinary cleanup.</p>
-              <button
-                type="button"
-                onClick={() => retryImageCleanup.mutate(family.id)}
-                disabled={retryImageCleanup.isPending || !canManage}
-                className="min-h-8 rounded-md border border-amber-300 px-2.5 text-xs font-semibold text-amber-900 disabled:opacity-40"
-              >
-                {retryImageCleanup.isPending ? 'Retrying…' : 'Retry cleanup'}
-              </button>
-            </div>}
-          </> : <p className="rounded-lg bg-slate-50 p-3 text-xs text-slate-500">Create or select a product family to add its image.</p>}
+          </div>
+          {familyImageError && <p role="alert" className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">{familyImageError}</p>}
+          {imageCleanupPending > 0 && <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2">
+            <p className="text-xs text-amber-900">{imageCleanupPending} previous image{imageCleanupPending === 1 ? '' : 's'} still need Cloudinary cleanup.</p>
+            <button
+              type="button"
+              onClick={() => retryImageCleanup.mutate(family.id)}
+              disabled={retryImageCleanup.isPending || !canManage}
+              className="min-h-8 rounded-md border border-amber-300 px-2.5 text-xs font-semibold text-amber-900 disabled:opacity-40"
+            >
+              {retryImageCleanup.isPending ? 'Retrying…' : 'Retry cleanup'}
+            </button>
+          </div>}
         </section>
 
-        <form onSubmit={submitVariant} className="grid gap-3 rounded-xl border border-slate-200 bg-white p-4 sm:grid-cols-2">
-          <h3 className="text-sm font-bold sm:col-span-2">Add sellable variant to {family?.name ?? 'a family'}</h3>
-          <Field label="SKU"><input required name="sku" maxLength={40} className={inputClass} /></Field><Field label="Variant name"><input required name="name" maxLength={160} className={inputClass} /></Field>
-          <Field label="Sale unit"><input required name="saleUnit" maxLength={40} className={inputClass} /></Field><Field label="Base units per sale unit"><input required name="unitsPerSaleUnit" type="number" min="1" step="1" defaultValue="1" className={inputClass} /></Field>
-          <Field label="Price (UGX)"><input required name="price" type="number" min="1" step="1" className={inputClass} /></Field>
-          <PackagingMaterialsFields materials={packagingMaterials} prefix="variantPackaging" />
-          <button type="submit" disabled={!family || addVariant.isPending} className="mt-5 min-h-11 rounded-lg border border-slate-200 px-4 text-xs font-semibold disabled:opacity-40">{addVariant.isPending ? 'Adding…' : 'Add variant'}</button>
-        </form>
-      </div>}
+        <section className="space-y-3 rounded-xl border border-slate-200 bg-white p-4">
+          <div>
+            <h3 className="text-sm font-bold">Sellable variants</h3>
+            <p className="mt-1 text-[11px] text-slate-500">SKU cannot be changed. Unit, price, and threshold updates affect future work only.</p>
+          </div>
+          {family.variants.map((variant) => <article key={variant.id} className="space-y-3 rounded-lg border border-slate-200 p-3">
+            <p className="text-xs font-semibold text-slate-700">{variant.sku} · {family.baseUnit} base unit</p>
+            <VariantFields
+              prefix={`variant-${variant.id}-`}
+              variant={variant}
+              includeActive
+              ariaPrefix={`Profile ${variant.sku} `}
+            />
+          </article>)}
+          {newVariantDrafts.map((draftId) => <article key={draftId} className="space-y-3 rounded-lg border border-dashed border-slate-300 p-3">
+            <div className="flex items-center justify-between gap-2">
+              <h4 className="text-xs font-semibold text-slate-700">New sellable variant</h4>
+              <button type="button" onClick={() => setNewVariantDrafts((drafts) => drafts.filter((item) => item !== draftId))} className="rounded border border-slate-200 px-2 py-1 text-xs">Remove</button>
+            </div>
+            <VariantFields prefix={`addition-${draftId}-`} includeSku />
+            <PackagingMaterialsFields materials={packagingMaterials} prefix={`addition-${draftId}-Packaging-`} />
+          </article>)}
+          <button
+            type="button"
+            onClick={() => setNewVariantDrafts((drafts) => [...drafts, createId('VARIANT-DRAFT')])}
+            disabled={saveProductProfile.isPending}
+            className="min-h-9 rounded-lg border border-slate-200 px-3 text-xs font-semibold disabled:opacity-40"
+          >
+            Add sellable variant
+          </button>
+        </section>
+        {productProfileError && <p role="alert" className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">{productProfileError}</p>}
+      </form>}
       </div>
       </section>
     </div>}
@@ -1222,7 +1351,7 @@ export default function BakeryProductionManagement({ canManage, canManageInvento
     {activeView === 'recipes' && <section id="production-panel" role="tabpanel" aria-labelledby="production-tab-recipes" tabIndex={0} className="space-y-4 outline-none">
       <div><h3 className="text-base font-bold text-slate-900">Recipes and versions</h3><p className="mt-1 text-xs text-slate-500">Each save creates a new recipe version; batches keep the recipe snapshot they started with.</p></div>
       <section className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
-        <Field label="Product family"><select aria-label="Recipe family" value={familyId} onChange={(event) => { const selectedFamily = families.find((item) => item.id === event.target.value); setFamilyId(event.target.value); setIngredientDrafts(ingredientsFromFamily(selectedFamily)); setStorefrontSlugDraft(selectedFamily?.storefront.slug || ''); setStorefrontDescriptionDraft(selectedFamily?.storefront.description || '') }} className={inputClass}><option value="">Select family</option>{families.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></Field>
+        <Field label="Product family"><select aria-label="Recipe family" value={familyId} onChange={(event) => { const selectedFamily = families.find((item) => item.id === event.target.value); setFamilyId(event.target.value); setIngredientDrafts(ingredientsFromFamily(selectedFamily)) }} className={inputClass}><option value="">Select family</option>{families.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></Field>
         {!canManage && <p className="mt-3 rounded-lg bg-slate-50 p-3 text-xs text-slate-600">View only: recipe changes are restricted by your role.</p>}
         {family ? <>
           <div className="mt-4 flex flex-wrap items-center gap-2"><h4 className="text-sm font-bold text-slate-800">{family.name}</h4><span className="rounded-full bg-slate-100 px-2 py-1 text-[10px] font-semibold text-slate-600">{family.recipe ? `Current version ${family.recipe.version}` : 'No recipe yet'}</span></div>
