@@ -304,6 +304,7 @@ describe('sales stock guard', () => {
     renderSales('sales', state)
     fireEvent.click(screen.getByRole('button', { name: /add sale/i }))
     await screen.findByRole('dialog', { name: 'Record sale' })
+    expect((screen.getByLabelText('Initial payment (UGX)') as HTMLInputElement).value).toBe('0')
 
     const customer = screen.getByRole('combobox', { name: 'Customer' })
     fireEvent.focus(customer)
