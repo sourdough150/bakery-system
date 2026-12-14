@@ -272,6 +272,63 @@ describe('sales stock guard', () => {
     expect(screen.getAllByText('Main Street, Central')).toHaveLength(2)
   })
 
+  it('lets a credit sale initial payment be cleared and manually re-entered', async () => {
+    salesApi.listBakeryOrderCatalog.mockResolvedValue([{ ...product, availableQuantity: 5 }])
+    salesApi.createSale.mockResolvedValue({
+      sale: {
+        id: 'SALE-CREDIT-1',
+        date: currentKampalaDate(),
+        customer: 'Saved customer',
+        product: 'Sourdough loaf',
+        quantity: 1,
+        total: 24000,
+        status: 'Pending',
+        method: 'Cash',
+        paymentTerms: 'Credit',
+        reference: 'SAL-CREDIT-000001',
+        receiptNumber: 'SAL-CREDIT-000001',
+      },
+      payments: [],
+      replayed: false,
+    })
+    const state = cloneSeed()
+    state.customers = [{
+      id: 'customer-1',
+      name: 'Saved customer',
+      type: 'Business',
+      phone: '',
+      email: '',
+      status: 'Active',
+      purchases: 0,
+    }]
+    renderSales('sales', state)
+    fireEvent.click(screen.getByRole('button', { name: /add sale/i }))
+    await screen.findByRole('dialog', { name: 'Record sale' })
+
+    const customer = screen.getByRole('combobox', { name: 'Customer' })
+    fireEvent.focus(customer)
+    fireEvent.click(await screen.findByRole('option', { name: 'Saved customer' }))
+
+    const productPicker = screen.getByRole('combobox', { name: 'Bakery product' })
+    fireEvent.focus(productPicker)
+    fireEvent.change(productPicker, { target: { value: 'SD-LOAF' } })
+    fireEvent.click(await screen.findByRole('option', { name: /Sourdough loaf · SD-LOAF/ }))
+    fireEvent.change(screen.getByLabelText('Payment terms'), { target: { value: 'Credit' } })
+    fireEvent.change(screen.getByLabelText('Credit due date'), { target: { value: currentKampalaDate() } })
+
+    const initialPayment = screen.getByLabelText('Initial payment (UGX)') as HTMLInputElement
+    expect(initialPayment.type).toBe('text')
+    fireEvent.change(initialPayment, { target: { value: '' } })
+    expect(initialPayment.value).toBe('')
+    fireEvent.change(initialPayment, { target: { value: '12000' } })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Complete sale' }))
+    await waitFor(() => expect(salesApi.createSale).toHaveBeenCalledWith(expect.objectContaining({
+      paymentTerms: 'Credit',
+      initialPaymentAmount: 12000,
+    })))
+  })
+
   it('shows only one pending order and prioritizes a high-priority order', async () => {
     salesApi.listBakeryOrderCatalog.mockResolvedValue([])
     salesApi.listOrders.mockResolvedValue([

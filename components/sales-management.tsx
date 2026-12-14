@@ -515,7 +515,7 @@ function SaleForm({
   const [terms, setTerms] = useState<'Paid now' | 'Same-day' | 'Credit'>('Same-day')
   const [dueDate, setDueDate] = useState('')
   const [method, setMethod] = useState<SalePayment['method']>('Cash')
-  const [paymentAmount, setPaymentAmount] = useState(0)
+  const [paymentAmount, setPaymentAmount] = useState('0')
   const [lines, setLines] = useState<DraftLine[]>([{ key: createId('LINE'), variantId: '', quantity: '1', price: '', reason: '' }])
   const [error, setError] = useState('')
   const [salePending, setSalePending] = useState(false)
@@ -588,7 +588,7 @@ function SaleForm({
     setActiveCustomerOption(0)
     if (!id) {
       setTerms('Paid now')
-      setPaymentAmount(total)
+      setPaymentAmount(String(total))
     }
   }
   const handleCustomerKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
@@ -612,7 +612,7 @@ function SaleForm({
 
   const setTerm = (value: 'Paid now' | 'Same-day' | 'Credit') => {
     setTerms(value)
-    if (value === 'Paid now') setPaymentAmount(total)
+    if (value === 'Paid now') setPaymentAmount(String(total))
   }
   const changeProduct = (key: string, variantId: string) => {
     const product = activeProducts.find((item) => item.id === variantId)
@@ -624,19 +624,19 @@ function SaleForm({
     setLines(nextLines)
     if (terms === 'Paid now' || guest) {
       const nextSubtotal = nextLines.reduce((value, line) => value + (Number(line.quantity) || 0) * Number(line.price || 0), 0)
-      setPaymentAmount(nextSubtotal + appliedDeliveryFee)
+      setPaymentAmount(String(nextSubtotal + appliedDeliveryFee))
     }
   }
   const changeFulfilmentMethod = (value: 'Delivery' | 'Pickup') => {
     setFulfilmentMethod(value)
     if (terms === 'Paid now' || guest) {
-      setPaymentAmount(subtotal + (value === 'Delivery' ? Number(deliveryFee) || 0 : 0))
+      setPaymentAmount(String(subtotal + (value === 'Delivery' ? Number(deliveryFee) || 0 : 0)))
     }
   }
   const changeDeliveryFee = (value: string) => {
     setDeliveryFee(value)
     if (terms === 'Paid now' || guest) {
-      setPaymentAmount(subtotal + (fulfilmentMethod === 'Delivery' ? Number(value) || 0 : 0))
+      setPaymentAmount(String(subtotal + (fulfilmentMethod === 'Delivery' ? Number(value) || 0 : 0)))
     }
   }
   const submit = async (event: FormEvent<HTMLFormElement>) => {
@@ -670,7 +670,11 @@ function SaleForm({
       }
       const totalToSubmit = subtotal + deliveryFeeToSubmit
       const termsToSubmit = guest ? 'Paid now' : terms
-      const amountToSubmit = guest || termsToSubmit === 'Paid now' ? totalToSubmit : paymentAmount
+      const manualPayment = !guest && termsToSubmit !== 'Paid now'
+      const amountToSubmit = manualPayment ? Number(paymentAmount) : totalToSubmit
+      if (manualPayment && (!/^\d+$/.test(paymentAmount) || !Number.isSafeInteger(amountToSubmit))) {
+        throw new Error('Enter a non-negative whole-UGX initial payment.')
+      }
       if (termsToSubmit === 'Credit' && !dueDate) throw new Error('Select a due date for a credit sale.')
       if (amountToSubmit > totalToSubmit) throw new Error('Initial payment cannot exceed the sale total.')
       if (amountToSubmit < totalToSubmit && !savedCustomer) throw new Error('One-time customer sales must be paid in full at the time of sale.')
@@ -822,8 +826,8 @@ function SaleForm({
               {guest && <span className="mt-1 block text-[10px] font-normal text-slate-400">One-time customers must pay in full at sale.</span>}
             </label>
             {terms === 'Credit' && !guest && <label className="text-xs font-semibold text-slate-600">Credit due date<input required type="date" min={todayValue} value={dueDate} disabled={salePending} onChange={(event) => setDueDate(event.target.value)} className="mt-1.5 w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm" /></label>}
-            <label className="text-xs font-semibold text-slate-600">Initial payment (UGX)<input type="number" min="0" step="1" value={guest || terms === 'Paid now' ? total : paymentAmount} disabled={guest || terms === 'Paid now' || salePending} onChange={(event) => setPaymentAmount(Math.max(0, Number(event.target.value)))} className="mt-1.5 w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm disabled:bg-slate-50" /></label>
-            {(guest || terms === 'Paid now' || paymentAmount > 0) && <label className="text-xs font-semibold text-slate-600">Payment method<select value={method} disabled={salePending} onChange={(event) => setMethod(event.target.value as SalePayment['method'])} className="mt-1.5 w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm">{paymentMethods.map((item) => <option key={item}>{item}</option>)}</select></label>}
+            <label className="text-xs font-semibold text-slate-600">Initial payment (UGX)<input type="text" inputMode="numeric" value={guest || terms === 'Paid now' ? total : paymentAmount} disabled={guest || terms === 'Paid now' || salePending} onChange={(event) => setPaymentAmount(event.target.value)} className="mt-1.5 w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm disabled:bg-slate-50" /></label>
+            {(guest || terms === 'Paid now' || Number(paymentAmount) > 0) && <label className="text-xs font-semibold text-slate-600">Payment method<select value={method} disabled={salePending} onChange={(event) => setMethod(event.target.value as SalePayment['method'])} className="mt-1.5 w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm">{paymentMethods.map((item) => <option key={item}>{item}</option>)}</select></label>}
           </section>
           {error && <p role="alert" className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-800">{error}</p>}
           <footer className="flex justify-end gap-2 border-t border-slate-100 pt-4"><button type="button" disabled={salePending} onClick={onCancel} className="rounded-lg border border-slate-200 px-4 py-2.5 text-xs font-semibold">Cancel</button><button type="submit" disabled={salePending || stockUnavailable || !activeProducts.length || hasInsufficientStock} className="rounded-lg bg-primary px-4 py-2.5 text-xs font-semibold text-primary-foreground disabled:opacity-50">{salePending ? 'Saving sale…' : 'Complete sale'}</button></footer>
