@@ -162,6 +162,7 @@ describe('sales stock guard', () => {
     fireEvent.click(screen.getByRole('button', { name: /add sale/i }))
     const dialog = await screen.findByRole('dialog', { name: 'Record sale' })
 
+    expect(document.activeElement).toBe(screen.getByRole('combobox', { name: 'Customer' }))
     const alerts = await screen.findAllByRole('alert')
     expect(alerts.some((alert) => /no sellable stock available/i.test(alert.textContent ?? ''))).toBe(true)
     expect((screen.getByRole('button', { name: 'Complete sale' }) as HTMLButtonElement).disabled).toBe(true)

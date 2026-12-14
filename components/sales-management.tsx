@@ -717,6 +717,7 @@ function SaleForm({
                   aria-controls={customerMenuOpen ? 'sale-customer-options' : undefined}
                   aria-activedescendant={customerMenuOpen ? `sale-customer-option-${activeCustomerOption}` : undefined}
                   autoComplete="off"
+                  autoFocus
                   disabled={salePending}
                   value={customerMenuOpen ? customerSearch : customerId ? selectedCustomer?.name ?? '' : 'Walk-in / one-time customer'}
                   onFocus={() => { setCustomerSearch(''); setCustomerMenuOpen(true); setActiveCustomerOption(0) }}
