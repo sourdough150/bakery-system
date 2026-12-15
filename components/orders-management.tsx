@@ -1,10 +1,10 @@
 'use client'
 
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { Archive, ArchiveRestore, Check, ChevronLeft, ChevronRight, CircleX, ClipboardList, Download, Ellipsis, Eye, LoaderCircle, Plus, RefreshCw, Search, X } from 'lucide-react'
 import { createId, exportCsv, formatDate, money, type ErpState, type Order, type OrderStatus, type Sale, type SalePayment } from '@/lib/erp'
-import { archiveOrder, changeOrderStatus, confirmOrder, createOrder, decideStorefrontOrderRequest, fulfillOrder, getOrderDetails, listBakeryOrderCatalog, listBakeryPreorderDemand, listOrders, listStorefrontOrderRequests, recordOrderPayment, restoreOrder, retryStorefrontOrderRequestAcknowledgement, retryStorefrontOrderRequestDeclineEmail, updateOrder, type BakeryOrderCatalogItem, type OrderInput, type OrderPaymentRecord, type StorefrontOrderRequest, type StorefrontOrderRequestDecision, type UserAccount } from '@/lib/user-api'
+import { archiveOrder, changeOrderStatus, confirmOrder, createOrder, decideStorefrontOrderRequest, fulfillOrder, getOrderDetails, listBakeryOrderCatalog, listBakeryPreorderDemand, listOrders, listStorefrontOrderRequestHistory, listStorefrontOrderRequests, recordOrderPayment, restoreOrder, retryStorefrontOrderRequestAcknowledgement, retryStorefrontOrderRequestDeclineEmail, updateOrder, type BakeryOrderCatalogItem, type OrderInput, type OrderPaymentRecord, type StorefrontOrderRequest, type StorefrontOrderRequestDecision, type UserAccount } from '@/lib/user-api'
 import { canCreateOrders } from '@/lib/authorization'
 
 type Props = {
@@ -20,6 +20,8 @@ type Props = {
 type OrderPaymentDraft = { amount: string; date: string; method: SalePayment['method']; txnID: string; note: string }
 type DraftLine = { key: string; variantId: string; quantity: string; price: string; reason: string }
 const methods: SalePayment['method'][] = ['Cash', 'Mobile Money', 'Bank Transfer', 'Check', 'Card']
+const websiteRequestQueuePageSize = 50
+const websiteHistoryPageSize = 25
 const today = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Kampala', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())
 const message = (error: unknown) => error instanceof Error ? error.message : 'The request could not be completed.'
 
@@ -288,6 +290,27 @@ export default function OrdersManagement({ state, currentUser, customersLoaded, 
   const [websiteRequests, setWebsiteRequests] = useState<StorefrontOrderRequest[]>([])
   const [websiteRequestsLoading, setWebsiteRequestsLoading] = useState(false)
   const [websiteRequestsError, setWebsiteRequestsError] = useState('')
+  const [websiteRequestsPage, setWebsiteRequestsPage] = useState(1)
+  const [websiteRequestsTotal, setWebsiteRequestsTotal] = useState(0)
+  const [websiteRequestsTotalPages, setWebsiteRequestsTotalPages] = useState(0)
+  const [websiteRequestReviewCount, setWebsiteRequestReviewCount] = useState(0)
+  const websiteQueueRequestId = useRef(0)
+  const [websiteRequestSection, setWebsiteRequestSection] = useState<'review' | 'history'>('review')
+  const [websiteHistoryRequests, setWebsiteHistoryRequests] = useState<StorefrontOrderRequest[]>([])
+  const [websiteHistoryLoading, setWebsiteHistoryLoading] = useState(false)
+  const [websiteHistoryError, setWebsiteHistoryError] = useState('')
+  const [websiteHistoryPage, setWebsiteHistoryPage] = useState(1)
+  const [websiteHistoryTotal, setWebsiteHistoryTotal] = useState(0)
+  const [websiteHistoryTotalPages, setWebsiteHistoryTotalPages] = useState(0)
+  const [websiteHistoryFilters, setWebsiteHistoryFilters] = useState({
+    status: 'all' as 'all' | 'accepted' | 'declined',
+    search: '',
+    from: '',
+    to: '',
+  })
+  const [websiteHistoryFilterDraft, setWebsiteHistoryFilterDraft] = useState(websiteHistoryFilters)
+  const [websiteHistoryDetailsId, setWebsiteHistoryDetailsId] = useState<string | null>(null)
+  const websiteHistoryRequestId = useRef(0)
   const [preorderDemands, setPreorderDemands] = useState<Order[]>([])
   const [preorderDemandError, setPreorderDemandError] = useState('')
   const [page, setPage] = useState(1)
@@ -313,19 +336,71 @@ export default function OrdersManagement({ state, currentUser, customersLoaded, 
   const pageSize = 10
 
   const refreshWebsiteRequests = async () => {
+    const requestId = ++websiteQueueRequestId.current
     setWebsiteRequestsLoading(true)
     setWebsiteRequestsError('')
     try {
-      setWebsiteRequests(await listStorefrontOrderRequests())
+      const result = await listStorefrontOrderRequests(websiteRequestsPage, websiteRequestQueuePageSize)
+      if (requestId !== websiteQueueRequestId.current) return
+      setWebsiteRequests(result.requests)
+      setWebsiteRequestsTotal(result.total)
+      setWebsiteRequestsTotalPages(result.totalPages)
+      setWebsiteRequestReviewCount(result.reviewCount)
+      const lastPage = Math.max(result.totalPages, 1)
+      if (websiteRequestsPage > lastPage) {
+        setWebsiteRequestsPage(lastPage)
+      }
     } catch (caught) {
-      setWebsiteRequestsError(message(caught))
+      if (requestId === websiteQueueRequestId.current) setWebsiteRequestsError(message(caught))
     } finally {
-      setWebsiteRequestsLoading(false)
+      if (requestId === websiteQueueRequestId.current) setWebsiteRequestsLoading(false)
+    }
+  }
+  const refreshWebsiteRequestHistory = async () => {
+    const requestId = ++websiteHistoryRequestId.current
+    setWebsiteHistoryLoading(true)
+    setWebsiteHistoryError('')
+    setWebsiteHistoryRequests([])
+    setWebsiteHistoryTotal(0)
+    setWebsiteHistoryTotalPages(0)
+    try {
+      const result = await listStorefrontOrderRequestHistory({
+        ...websiteHistoryFilters,
+        page: websiteHistoryPage,
+        limit: websiteHistoryPageSize,
+      })
+      if (requestId !== websiteHistoryRequestId.current) return
+      setWebsiteHistoryRequests(result.requests)
+      setWebsiteHistoryTotal(result.total)
+      setWebsiteHistoryTotalPages(result.totalPages)
+      if (websiteHistoryDetailsId && !result.requests.some((request) => request.id === websiteHistoryDetailsId)) {
+        setWebsiteHistoryDetailsId(null)
+      }
+    } catch (caught) {
+      if (requestId === websiteHistoryRequestId.current) setWebsiteHistoryError(message(caught))
+    } finally {
+      if (requestId === websiteHistoryRequestId.current) setWebsiteHistoryLoading(false)
     }
   }
   useEffect(() => {
     if (canReviewWebsiteRequests) void refreshWebsiteRequests()
-  }, [currentUser.id, canReviewWebsiteRequests])
+  }, [currentUser.id, canReviewWebsiteRequests, websiteRequestsPage])
+  useEffect(() => {
+    if (
+      canReviewWebsiteRequests &&
+      activeTab === 'website-requests' &&
+      websiteRequestSection === 'history'
+    ) {
+      void refreshWebsiteRequestHistory()
+    }
+  }, [
+    currentUser.id,
+    canReviewWebsiteRequests,
+    activeTab,
+    websiteRequestSection,
+    websiteHistoryPage,
+    websiteHistoryFilters,
+  ])
 
   useEffect(() => {
     if (!openActionMenuFor) return
@@ -497,16 +572,62 @@ export default function OrdersManagement({ state, currentUser, customersLoaded, 
       setError(message(caught))
     }
   }
+  const websiteReviewCount = websiteRequestReviewCount
   const tabControls = <nav aria-label="Order workspace views" className="mb-4 flex gap-2 border-b">
     <button type="button" aria-pressed={activeTab === 'orders'} onClick={() => setActiveTab('orders')} className={`min-h-11 border-b-2 px-3 text-xs font-semibold ${activeTab === 'orders' ? 'border-primary text-primary' : 'border-transparent text-slate-500'}`}>Operational orders</button>
-    {canReviewWebsiteRequests&&<button type="button" aria-pressed={activeTab === 'website-requests'} onClick={() => setActiveTab('website-requests')} className={`min-h-11 border-b-2 px-3 text-xs font-semibold ${activeTab === 'website-requests' ? 'border-primary text-primary' : 'border-transparent text-slate-500'}`}>Website requests{websiteRequests.filter((item)=>item.status==='pending'||item.status==='clarification_requested').length?` (${websiteRequests.filter((item)=>item.status==='pending'||item.status==='clarification_requested').length})`:''}</button>}
+    {canReviewWebsiteRequests&&<button type="button" aria-pressed={activeTab === 'website-requests'} onClick={() => setActiveTab('website-requests')} className={`min-h-11 border-b-2 px-3 text-xs font-semibold ${activeTab === 'website-requests' ? 'border-primary text-primary' : 'border-transparent text-slate-500'}`}>Website requests{websiteReviewCount?` (${websiteReviewCount})`:''}</button>}
   </nav>
   if (activeTab === 'website-requests') return <section className="animate-in fade-in duration-300">
     {tabControls}
-    <header className="mb-4 flex flex-wrap items-end justify-between gap-3"><div><div className="text-xs text-slate-400">Workspace / Sales Department</div><h2 className="mt-1 text-2xl font-bold">Website requests</h2><p className="mt-1 text-sm text-slate-500">Guest requests awaiting review are separate from accepted operational orders.</p></div><button type="button" onClick={()=>void refreshWebsiteRequests()} disabled={websiteRequestsLoading} className="inline-flex min-h-11 items-center gap-2 rounded-lg border px-3 py-2 text-xs font-semibold disabled:opacity-50"><RefreshCw className="size-4"/>Refresh requests</button></header>
-    <p className="mb-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">A submission only records a request. Review availability and final fulfilment before accepting; accepting creates a pending preorder and does not reserve stock or collect payment.</p>
-    {websiteRequestsError&&<p role="alert" className="mb-4 rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800">{websiteRequestsError}</p>}
-    {websiteRequestsLoading?<p role="status" className="rounded-xl border bg-white p-6 text-sm text-slate-500"><LoaderCircle className="mr-2 inline size-4 animate-spin"/>Loading website requests…</p>:websiteRequests.length?<div className="space-y-3">{websiteRequests.map((item)=><WebsiteRequestCard key={item.id} request={item} canDecide={canReviewWebsiteRequests} onRefresh={refreshWebsiteRequests} onDecisionComplete={(updated)=>{setWebsiteRequests((current)=>current.map((request)=>request.id===updated.id?updated:request));void queryClient.invalidateQueries({queryKey:['orders','attention-count']})}} onOpenOrder={(id)=>{void openWebsiteOrder(id)}}/>)}</div>:<p className="rounded-xl border border-dashed bg-white p-8 text-center text-sm text-slate-500">No website requests are waiting for review.</p>}
+    <nav aria-label="Website request views" className="mb-5 flex gap-2 border-b">
+      <button type="button" aria-pressed={websiteRequestSection === 'review'} onClick={() => setWebsiteRequestSection('review')} className={`min-h-11 border-b-2 px-3 text-xs font-semibold ${websiteRequestSection === 'review' ? 'border-primary text-primary' : 'border-transparent text-slate-500'}`}>Needs review{websiteReviewCount ? ` (${websiteReviewCount})` : ''}</button>
+      <button type="button" aria-pressed={websiteRequestSection === 'history'} onClick={() => setWebsiteRequestSection('history')} className={`min-h-11 border-b-2 px-3 text-xs font-semibold ${websiteRequestSection === 'history' ? 'border-primary text-primary' : 'border-transparent text-slate-500'}`}>History</button>
+    </nav>
+    {websiteRequestSection === 'review' ? <>
+      <header className="mb-4 flex flex-wrap items-end justify-between gap-3"><div><div className="text-xs text-slate-400">Workspace / Sales Department</div><h2 className="mt-1 text-2xl font-bold">Needs review</h2><p className="mt-1 text-sm text-slate-500">Requests are ordered oldest first. Resolved requests appear here only when an email needs attention.</p></div><button type="button" onClick={()=>void refreshWebsiteRequests()} disabled={websiteRequestsLoading} className="inline-flex min-h-11 items-center gap-2 rounded-lg border px-3 py-2 text-xs font-semibold disabled:opacity-50"><RefreshCw className="size-4"/>Refresh requests</button></header>
+      <p className="mb-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">A submission only records a request. Review availability and final fulfilment before accepting; accepting creates a pending preorder and does not reserve stock or collect payment. Email-delivery status is tracked separately from the request decision.</p>
+      {websiteRequestsError&&<p role="alert" className="mb-4 rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800">{websiteRequestsError}</p>}
+      {websiteRequestsLoading?<p role="status" className="rounded-xl border bg-white p-6 text-sm text-slate-500"><LoaderCircle className="mr-2 inline size-4 animate-spin"/>Loading website requests…</p>:websiteRequests.length?<div className="space-y-3">{websiteRequests.map((item)=><WebsiteRequestCard key={item.id} request={item} canDecide={canReviewWebsiteRequests} onRefresh={refreshWebsiteRequests} onDecisionComplete={(updated)=>{setWebsiteRequests((current)=>current.map((request)=>request.id===updated.id?updated:request));void queryClient.invalidateQueries({queryKey:['orders','attention-count']})}} onOpenOrder={(id)=>{void openWebsiteOrder(id)}}/>)}</div>:<p className="rounded-xl border border-dashed bg-white p-8 text-center text-sm text-slate-500">No website requests are waiting for review or email follow-up.</p>}
+      {websiteRequestsTotalPages>1&&<div className="mt-4 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-600"><span>Showing {(websiteRequestsPage-1)*websiteRequestQueuePageSize+1}–{Math.min(websiteRequestsPage*websiteRequestQueuePageSize,websiteRequestsTotal)} of {websiteRequestsTotal} requests</span><div className="flex gap-2"><button type="button" disabled={websiteRequestsLoading||websiteRequestsPage<=1} onClick={()=>setWebsiteRequestsPage((current)=>Math.max(1,current-1))} className="inline-flex min-h-10 items-center gap-1 rounded border px-3 font-semibold disabled:opacity-50"><ChevronLeft className="size-4"/>Previous</button><span className="flex items-center">Page {websiteRequestsPage} of {websiteRequestsTotalPages}</span><button type="button" disabled={websiteRequestsLoading||websiteRequestsPage>=websiteRequestsTotalPages} onClick={()=>setWebsiteRequestsPage((current)=>current+1)} className="inline-flex min-h-10 items-center gap-1 rounded border px-3 font-semibold disabled:opacity-50">Next<ChevronRight className="size-4"/></button></div></div>}
+    </> : <>
+      <header className="mb-4 flex flex-wrap items-end justify-between gap-3"><div><div className="text-xs text-slate-400">Workspace / Sales Department</div><h2 className="mt-1 text-2xl font-bold">Website request history</h2><p className="mt-1 text-sm text-slate-500">{websiteHistoryTotal.toLocaleString()} resolved requests</p></div><button type="button" onClick={()=>void refreshWebsiteRequestHistory()} disabled={websiteHistoryLoading} className="inline-flex min-h-11 items-center gap-2 rounded-lg border px-3 py-2 text-xs font-semibold disabled:opacity-50"><RefreshCw className="size-4"/>Refresh history</button></header>
+      <form onSubmit={(event)=>{event.preventDefault();setWebsiteHistoryFilters({...websiteHistoryFilterDraft,search:websiteHistoryFilterDraft.search.trim()});setWebsiteHistoryPage(1);setWebsiteHistoryDetailsId(null)}} className="mb-4 grid gap-3 rounded-xl border bg-white p-4 sm:grid-cols-2 lg:grid-cols-5">
+        <label className="text-xs font-semibold">Decision<select value={websiteHistoryFilterDraft.status} onChange={(event)=>setWebsiteHistoryFilterDraft((current)=>({...current,status:event.target.value as 'all'|'accepted'|'declined'}))} className="mt-1 block min-h-11 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"><option value="all">All decisions</option><option value="accepted">Accepted</option><option value="declined">Declined</option></select></label>
+        <label className="text-xs font-semibold lg:col-span-2">Search reference, customer or order<input type="search" value={websiteHistoryFilterDraft.search} onChange={(event)=>setWebsiteHistoryFilterDraft((current)=>({...current,search:event.target.value}))} maxLength={120} className="mt-1 block min-h-11 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm" placeholder="Reference, name, email, phone or order"/></label>
+        <label className="text-xs font-semibold">Submitted from<input type="date" value={websiteHistoryFilterDraft.from} onChange={(event)=>setWebsiteHistoryFilterDraft((current)=>({...current,from:event.target.value}))} className="mt-1 block min-h-11 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"/></label>
+        <label className="text-xs font-semibold">Submitted to<input type="date" value={websiteHistoryFilterDraft.to} onChange={(event)=>setWebsiteHistoryFilterDraft((current)=>({...current,to:event.target.value}))} className="mt-1 block min-h-11 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"/></label>
+        <div className="flex items-end gap-2 sm:col-span-2 lg:col-span-5"><button type="submit" className="min-h-11 rounded-lg bg-primary px-4 py-2 text-xs font-semibold text-primary-foreground">Apply filters</button><button type="button" onClick={()=>{const empty={status:'all' as const,search:'',from:'',to:''};setWebsiteHistoryFilterDraft(empty);setWebsiteHistoryFilters(empty);setWebsiteHistoryPage(1);setWebsiteHistoryDetailsId(null)}} className="min-h-11 rounded-lg border px-4 py-2 text-xs font-semibold">Clear filters</button></div>
+      </form>
+      {websiteHistoryError&&<p role="alert" className="mb-4 rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800">{websiteHistoryError}</p>}
+      {websiteHistoryLoading?<p role="status" className="rounded-xl border bg-white p-6 text-sm text-slate-500"><LoaderCircle className="mr-2 inline size-4 animate-spin"/>Loading website request history…</p>:websiteHistoryRequests.length?<div className="overflow-x-auto rounded-xl border bg-white">
+        <table className="min-w-[760px] w-full text-left text-xs">
+          <caption className="sr-only">Resolved website order requests, newest first</caption>
+          <thead className="bg-slate-50 text-slate-600"><tr><th scope="col" className="p-3">Reference / received</th><th scope="col" className="p-3">Customer</th><th scope="col" className="p-3">Request</th><th scope="col" className="p-3">Decision</th><th scope="col" className="p-3">Notifications</th><th scope="col" className="p-3">Converted order</th><th scope="col" className="p-3">Details</th></tr></thead>
+          <tbody className="divide-y">
+            {websiteHistoryRequests.map((item)=>{
+              const decisionEvent=item.history.filter((event)=>event.type===item.status).at(-1)
+              const expanded=websiteHistoryDetailsId===item.id
+              return <Fragment key={item.id}>
+                <tr>
+                  <td className="p-3 align-top"><b className="text-slate-900">{item.reference}</b><time className="mt-1 block text-slate-500" dateTime={item.createdAt}>{new Date(item.createdAt).toLocaleDateString('en-UG',{timeZone:'Africa/Kampala'})}</time></td>
+                  <td className="p-3 align-top"><span className="font-semibold">{item.customer.name}</span><a className="mt-1 block text-primary underline" href={`mailto:${item.customer.email}`}>{item.customer.email}</a></td>
+                  <td className="p-3 align-top">{item.items.length} item{item.items.length===1?'':'s'}<span className="mt-1 block font-semibold">{money(item.total)}</span></td>
+                  <td className="p-3 align-top"><span className={`rounded-full px-2 py-1 text-[10px] font-bold uppercase ${item.status==='accepted'?'bg-emerald-100 text-emerald-900':'bg-rose-100 text-rose-900'}`}>{item.status}</span><time className="mt-2 block text-slate-500" dateTime={decisionEvent?.at}>{decisionEvent?new Date(decisionEvent.at).toLocaleDateString('en-UG',{timeZone:'Africa/Kampala'}):'Decision date unavailable'}</time></td>
+                  <td className="p-3 align-top"><span className={item.emailStatus==='failed'?'font-semibold text-rose-700':item.emailStatus==='sent'?'text-emerald-700':'text-amber-700'}>Acknowledgement: {item.emailStatus||'not recorded'}</span>{item.status==='declined'&&<span className={`mt-1 block ${item.declineEmailStatus==='failed'?'font-semibold text-rose-700':item.declineEmailStatus==='sent'?'text-emerald-700':'text-amber-700'}`}>Rejection: {item.declineEmailStatus||'not recorded'}</span>}</td>
+                  <td className="p-3 align-top">{item.orderNumber&&item.orderId?<button type="button" onClick={()=>{if(item.orderId)void openWebsiteOrder(item.orderId)}} className="font-semibold text-primary underline">Open {item.orderNumber}</button>:'—'}</td>
+                  <td className="p-3 align-top"><button type="button" aria-expanded={expanded} onClick={()=>setWebsiteHistoryDetailsId(expanded?null:item.id)} className="min-h-9 rounded border px-2 font-semibold">{expanded?'Hide':'View'}</button></td>
+                </tr>
+                {expanded&&<tr><td colSpan={7} className="bg-slate-50 p-3"><WebsiteRequestCard request={item} canDecide={canReviewWebsiteRequests} onRefresh={refreshWebsiteRequestHistory} onDecisionComplete={(updated)=>setWebsiteHistoryRequests((current)=>current.map((request)=>request.id===updated.id?updated:request))} onOpenOrder={(id)=>{void openWebsiteOrder(id)}}/></td></tr>}
+              </Fragment>
+            })}
+          </tbody>
+        </table>
+      </div>:<p className="rounded-xl border border-dashed bg-white p-8 text-center text-sm text-slate-500">No resolved website requests match these filters.</p>}
+      <div className="mt-4 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-600">
+        <span>{websiteHistoryTotal?`Showing ${(websiteHistoryPage-1)*websiteHistoryPageSize+1}–${Math.min(websiteHistoryPage*websiteHistoryPageSize,websiteHistoryTotal)} of ${websiteHistoryTotal}`:'No requests to display'}</span>
+        <div className="flex gap-2"><button type="button" disabled={websiteHistoryLoading||websiteHistoryPage<=1} onClick={()=>setWebsiteHistoryPage((current)=>Math.max(1,current-1))} className="inline-flex min-h-10 items-center gap-1 rounded border px-3 font-semibold disabled:opacity-50"><ChevronLeft className="size-4"/>Previous</button><span className="flex items-center">Page {websiteHistoryPage} of {Math.max(websiteHistoryTotalPages,1)}</span><button type="button" disabled={websiteHistoryLoading||websiteHistoryPage>=websiteHistoryTotalPages} onClick={()=>setWebsiteHistoryPage((current)=>current+1)} className="inline-flex min-h-10 items-center gap-1 rounded border px-3 font-semibold disabled:opacity-50">Next<ChevronRight className="size-4"/></button></div>
+      </div>
+    </>}
   </section>
 
   if (loading && activeTab === 'orders') return <section role="status" className="rounded-xl border bg-white p-8 text-sm text-slate-500"><LoaderCircle className="mr-2 inline size-4 animate-spin" />Loading orders from the server…</section>

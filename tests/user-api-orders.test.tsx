@@ -6,6 +6,8 @@ import {
   getOrderAttentionCount,
   listBakeryOrderCatalog,
   listOrders,
+  listStorefrontOrderRequestHistory,
+  listStorefrontOrderRequests,
 } from "@/lib/user-api";
 
 function jsonResponse(payload: unknown, status = 200): Response {
@@ -82,6 +84,66 @@ describe("orders API client", () => {
 
     await expect(listOrders()).resolves.toEqual([]);
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("requests and validates paginated website request history", async () => {
+    const request = {
+      id: "request-1",
+      reference: "WEB-2026-AB12",
+      customer: { name: "Guest", email: "guest@example.test", phone: "+256700000000" },
+      items: [],
+      total: 58000,
+      status: "declined",
+    };
+    const fetchMock = vi.fn().mockResolvedValue(
+      jsonResponse({ requests: [request], page: 2, limit: 25, total: 26, totalPages: 2 }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(listStorefrontOrderRequestHistory({
+      status: "declined",
+      search: "WEB-2026",
+      from: "2026-12-01",
+      to: "2026-12-15",
+      page: 2,
+      limit: 25,
+    })).resolves.toMatchObject({ requests: [request], page: 2, total: 26, totalPages: 2 });
+    expect(fetchMock.mock.calls[0]?.[0]).toContain(
+      "/storefront/order-requests/history?status=declined&page=2&limit=25&search=WEB-2026&from=2026-12-01&to=2026-12-15",
+    );
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        jsonResponse({ requests: [{ ...request, status: "pending" }], page: 1, limit: 25, total: 1, totalPages: 1 }),
+      ),
+    );
+    await expect(listStorefrontOrderRequestHistory()).rejects.toThrow(
+      "The website order request history response is invalid.",
+    );
+  });
+
+  it("requests paginated review items and validates the global queue metadata", async () => {
+    const request = {
+      id: "request-1",
+      reference: "WEB-2026-AB12",
+      customer: { name: "Guest", email: "guest@example.test", phone: "+256700000000" },
+      items: [],
+      total: 58000,
+      status: "pending",
+    };
+    const fetchMock = vi.fn().mockResolvedValue(
+      jsonResponse({ requests: [request], page: 2, limit: 50, total: 51, totalPages: 2, reviewCount: 51 }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(listStorefrontOrderRequests(2, 50)).resolves.toMatchObject({
+      requests: [request],
+      page: 2,
+      total: 51,
+      reviewCount: 51,
+    });
+    expect(fetchMock.mock.calls[0]?.[0]).toContain("/storefront/order-requests?page=2&limit=50");
   });
 
   it("loads the bakery SKU catalog and rejects invalid available quantities", async () => {

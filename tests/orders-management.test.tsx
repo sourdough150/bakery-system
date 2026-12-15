@@ -11,6 +11,7 @@ const ordersApi = vi.hoisted(() => ({
   listBakeryOrderCatalog: vi.fn(),
   listBakeryPreorderDemand: vi.fn(),
   listStorefrontOrderRequests: vi.fn(),
+  listStorefrontOrderRequestHistory: vi.fn(),
   decideStorefrontOrderRequest: vi.fn(),
   retryStorefrontOrderRequestAcknowledgement: vi.fn(),
   retryStorefrontOrderRequestDeclineEmail: vi.fn(),
@@ -29,6 +30,7 @@ vi.mock('@/lib/user-api', () => ({
   listOrders: ordersApi.listOrders,
   listBakeryOrderCatalog: ordersApi.listBakeryOrderCatalog,
   listBakeryPreorderDemand: ordersApi.listBakeryPreorderDemand,
+  listStorefrontOrderRequestHistory: ordersApi.listStorefrontOrderRequestHistory,
   listStorefrontOrderRequests: ordersApi.listStorefrontOrderRequests,
   decideStorefrontOrderRequest: ordersApi.decideStorefrontOrderRequest,
   retryStorefrontOrderRequestAcknowledgement: ordersApi.retryStorefrontOrderRequestAcknowledgement,
@@ -111,7 +113,8 @@ describe('orders-management', () => {
     vi.clearAllMocks()
     ordersApi.listBakeryOrderCatalog.mockResolvedValue([])
     ordersApi.listBakeryPreorderDemand.mockResolvedValue([])
-    ordersApi.listStorefrontOrderRequests.mockResolvedValue([])
+    ordersApi.listStorefrontOrderRequests.mockResolvedValue(websiteQueue([]))
+    ordersApi.listStorefrontOrderRequestHistory.mockResolvedValue({ requests: [], page: 1, limit: 25, total: 0, totalPages: 0 })
     ordersApi.retryStorefrontOrderRequestAcknowledgement.mockResolvedValue({ emailStatus: 'sent' })
     ordersApi.retryStorefrontOrderRequestDeclineEmail.mockResolvedValue({ emailStatus: 'sent' })
     ordersApi.decideStorefrontOrderRequest.mockImplementation(async (_id: string, decision: { action: string }) => ({
@@ -170,6 +173,14 @@ describe('orders-management', () => {
     createdAt: new Date().toISOString(),
     updatedAt: new Date().toISOString(),
   }
+  const websiteQueue = (requests: StorefrontOrderRequest[], total = requests.length, reviewCount = requests.filter((request) => request.status === 'pending' || request.status === 'clarification_requested').length, page = 1) => ({
+    requests,
+    page,
+    limit: 50,
+    total,
+    totalPages: Math.ceil(total / 50),
+    reviewCount,
+  })
 
   it('summarizes KPI cards from the orders loaded through the server API', async () => {
     ordersApi.listOrders.mockResolvedValue(orderRecords)
@@ -192,7 +203,7 @@ describe('orders-management', () => {
 
   it('reviews a separate website request and requires explicit availability confirmation before conversion', async () => {
     ordersApi.listOrders.mockResolvedValue(orderRecords)
-    ordersApi.listStorefrontOrderRequests.mockResolvedValue([websiteRequest])
+    ordersApi.listStorefrontOrderRequests.mockResolvedValue(websiteQueue([websiteRequest]))
     renderOrders()
 
     const requestsTab = await screen.findByRole('button', { name: 'Website requests (1)' })
@@ -213,10 +224,79 @@ describe('orders-management', () => {
     expect(screen.getByRole('button', { name: 'Open ORD-WEB-000001' })).toBeTruthy()
   })
 
+  it('paginates the oldest-first review queue and reports the global review count', async () => {
+    const nextRequest = { ...websiteRequest, id: 'website-request-next', reference: 'WEB-2026-NEXT' }
+    ordersApi.listOrders.mockResolvedValue(orderRecords)
+    ordersApi.listStorefrontOrderRequests.mockImplementation(async (page = 1) =>
+      page === 1
+        ? websiteQueue([websiteRequest], 60, 60)
+        : websiteQueue([nextRequest], 60, 60, 2),
+    )
+    renderOrders()
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Website requests (60)' }))
+    expect(await screen.findByText('WEB-2026-AB12')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+    expect(await screen.findByText('WEB-2026-NEXT')).toBeTruthy()
+    expect(ordersApi.listStorefrontOrderRequests).toHaveBeenLastCalledWith(2, 50)
+  })
+
+  it('shows accepted and declined requests in searchable website history', async () => {
+    const acceptedRequest: StorefrontOrderRequest = {
+      ...websiteRequest,
+      status: 'accepted',
+      orderId: 'website-order-1',
+      orderNumber: 'ORD-WEB-000001',
+      history: [...websiteRequest.history, { type: 'accepted', at: '2026-12-14T10:00:00.000Z', note: 'Availability confirmed.' }],
+    }
+    const declinedRequest: StorefrontOrderRequest = {
+      ...websiteRequest,
+      id: 'website-request-2',
+      reference: 'WEB-2026-CD34',
+      status: 'declined',
+      declineEmailStatus: 'sent',
+      history: [...websiteRequest.history, { type: 'declined', at: '2026-12-13T10:00:00.000Z', note: 'No capacity.' }],
+    }
+    ordersApi.listOrders.mockResolvedValue(orderRecords)
+    ordersApi.listStorefrontOrderRequestHistory.mockResolvedValue({
+      requests: [acceptedRequest, declinedRequest],
+      page: 1,
+      limit: 25,
+      total: 2,
+      totalPages: 1,
+    })
+    renderOrders()
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Website requests' }))
+    fireEvent.click(screen.getByRole('button', { name: 'History' }))
+    expect(await screen.findByText('WEB-2026-AB12')).toBeTruthy()
+    expect(screen.getByText('WEB-2026-CD34')).toBeTruthy()
+    expect(screen.getByText('accepted')).toBeTruthy()
+    expect(screen.getByText('declined')).toBeTruthy()
+    expect(screen.getAllByText('Acknowledgement: sent')).toHaveLength(2)
+    expect(screen.getByText('Rejection: sent')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Open ORD-WEB-000001' })).toBeTruthy()
+
+    fireEvent.click(screen.getAllByRole('button', { name: 'View' })[0])
+    expect(await screen.findByText(/Availability confirmed\./)).toBeTruthy()
+
+    fireEvent.change(screen.getByLabelText('Decision'), { target: { value: 'declined' } })
+    fireEvent.change(screen.getByLabelText('Search reference, customer or order'), { target: { value: 'WEB-2026' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Apply filters' }))
+    await waitFor(() => expect(ordersApi.listStorefrontOrderRequestHistory).toHaveBeenLastCalledWith({
+      status: 'declined',
+      search: 'WEB-2026',
+      from: '',
+      to: '',
+      page: 1,
+      limit: 25,
+    }))
+  })
+
   it.each(['pending', 'failed'] as const)('allows staff to retry a %s acknowledgement', async (emailStatus) => {
     const request = { ...websiteRequest, emailStatus, emailAttempts: emailStatus === 'failed' ? 1 : 0 }
     ordersApi.listOrders.mockResolvedValue(orderRecords)
-    ordersApi.listStorefrontOrderRequests.mockResolvedValue([request])
+    ordersApi.listStorefrontOrderRequests.mockResolvedValue(websiteQueue([request]))
     renderOrders()
 
     fireEvent.click(await screen.findByRole('button', { name: 'Website requests (1)' }))
@@ -234,7 +314,7 @@ describe('orders-management', () => {
 
   it('emails the customer when a website request is declined', async () => {
     ordersApi.listOrders.mockResolvedValue(orderRecords)
-    ordersApi.listStorefrontOrderRequests.mockResolvedValue([websiteRequest])
+    ordersApi.listStorefrontOrderRequests.mockResolvedValue(websiteQueue([websiteRequest]))
     renderOrders()
 
     fireEvent.click(await screen.findByRole('button', { name: 'Website requests (1)' }))
@@ -252,13 +332,13 @@ describe('orders-management', () => {
 
   it('allows staff to retry a failed rejection email', async () => {
     ordersApi.listOrders.mockResolvedValue(orderRecords)
-    ordersApi.listStorefrontOrderRequests.mockResolvedValue([{
+    ordersApi.listStorefrontOrderRequests.mockResolvedValue(websiteQueue([{
       ...websiteRequest,
       status: 'declined',
       declineEmailStatus: 'failed',
       declineEmailAttempts: 1,
       history: [...websiteRequest.history, { type: 'declined', at: new Date().toISOString(), note: 'No capacity' }],
-    }])
+    }]))
     renderOrders()
 
     fireEvent.click(await screen.findByRole('button', { name: 'Website requests' }))

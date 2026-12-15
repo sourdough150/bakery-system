@@ -2227,23 +2227,94 @@ export async function listBakeryPreorderDemand() {
   }));
 }
 
-export async function listStorefrontOrderRequests() {
-  const result = await request<{ requests: StorefrontOrderRequest[] }>("/storefront/order-requests");
-  if (!Array.isArray(result.requests) || result.requests.some((item) =>
-    !item ||
-    typeof item.id !== "string" ||
-    typeof item.reference !== "string" ||
-    !item.customer ||
-    typeof item.customer.name !== "string" ||
-    typeof item.customer.email !== "string" ||
-    typeof item.customer.phone !== "string" ||
-    !Array.isArray(item.items) ||
-    !Number.isSafeInteger(item.total) ||
-    !["pending", "clarification_requested", "accepted", "declined"].includes(item.status)
-  )) {
+export async function listStorefrontOrderRequests(page = 1, limit = 50) {
+  const params = new URLSearchParams({ page: String(page), limit: String(limit) });
+  const result = await request<{
+    requests: StorefrontOrderRequest[];
+    page: number;
+    limit: number;
+    total: number;
+    totalPages: number;
+    reviewCount: number;
+  }>(`/storefront/order-requests?${params.toString()}`);
+  if (
+    !Array.isArray(result.requests) ||
+    !Number.isSafeInteger(result.page) ||
+    result.page < 1 ||
+    !Number.isSafeInteger(result.limit) ||
+    result.limit < 1 ||
+    !Number.isSafeInteger(result.total) ||
+    result.total < 0 ||
+    !Number.isSafeInteger(result.totalPages) ||
+    result.totalPages < 0 ||
+    !Number.isSafeInteger(result.reviewCount) ||
+    result.reviewCount < 0 ||
+    result.requests.some((item) =>
+      !item ||
+      typeof item.id !== "string" ||
+      typeof item.reference !== "string" ||
+      !item.customer ||
+      typeof item.customer.name !== "string" ||
+      typeof item.customer.email !== "string" ||
+      typeof item.customer.phone !== "string" ||
+      !Array.isArray(item.items) ||
+      !Number.isSafeInteger(item.total) ||
+      !["pending", "clarification_requested", "accepted", "declined"].includes(item.status)
+    )
+  ) {
     throw new Error("The website order request response is invalid.");
   }
-  return result.requests;
+  return result;
+}
+
+export async function listStorefrontOrderRequestHistory(filters: {
+  status?: "all" | "accepted" | "declined";
+  search?: string;
+  from?: string;
+  to?: string;
+  page?: number;
+  limit?: number;
+} = {}) {
+  const params = new URLSearchParams({
+    status: filters.status || "all",
+    page: String(filters.page ?? 1),
+    limit: String(filters.limit ?? 25),
+  });
+  if (filters.search?.trim()) params.set("search", filters.search.trim());
+  if (filters.from) params.set("from", filters.from);
+  if (filters.to) params.set("to", filters.to);
+
+  const result = await request<{
+    requests: StorefrontOrderRequest[];
+    page: number;
+    limit: number;
+    total: number;
+    totalPages: number;
+  }>(`/storefront/order-requests/history?${params.toString()}`);
+  if (
+    !Array.isArray(result.requests) ||
+    !Number.isSafeInteger(result.page) ||
+    result.page < 1 ||
+    !Number.isSafeInteger(result.limit) ||
+    result.limit < 1 ||
+    !Number.isSafeInteger(result.total) ||
+    result.total < 0 ||
+    !Number.isSafeInteger(result.totalPages) ||
+    result.totalPages < 0 ||
+    result.requests.some((item) =>
+      !item ||
+      typeof item.id !== "string" ||
+      typeof item.reference !== "string" ||
+      !item.customer ||
+      typeof item.customer.name !== "string" ||
+      !Array.isArray(item.items) ||
+      !Number.isSafeInteger(item.total) ||
+      (item.status !== "accepted" && item.status !== "declined")
+    )
+  ) {
+    throw new Error("The website order request history response is invalid.");
+  }
+  return result;
 }
 
 export async function decideStorefrontOrderRequest(
