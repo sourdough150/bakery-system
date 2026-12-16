@@ -421,6 +421,29 @@ describe('orders-management', () => {
     expect((quantity as HTMLInputElement).value).toBe('12')
   })
 
+  it('defaults future-fulfilment orders to editable credit terms with that date as the due date', async () => {
+    ordersApi.listOrders.mockResolvedValue([])
+    renderOrders()
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Create order' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Create order' })
+    const paymentTerms = within(dialog).getByLabelText('Payment terms') as HTMLSelectElement
+    const fulfilmentDate = within(dialog).getByLabelText('Requested fulfilment date') as HTMLInputElement
+
+    expect(paymentTerms.value).toBe('Same-day')
+
+    fireEvent.change(fulfilmentDate, { target: { value: '2099-12-30' } })
+
+    expect(paymentTerms.value).toBe('Credit')
+    expect((within(dialog).getByLabelText('Credit due date') as HTMLInputElement).value).toBe('2099-12-30')
+
+    fireEvent.change(paymentTerms, { target: { value: 'Same-day' } })
+    fireEvent.change(fulfilmentDate, { target: { value: '2099-12-31' } })
+
+    expect(paymentTerms.value).toBe('Same-day')
+    expect(within(dialog).queryByLabelText('Credit due date')).toBeNull()
+  })
+
   it('offers bakery SKU preorder lines without showing legacy beverage products', async () => {
     ordersApi.listOrders.mockResolvedValue([])
     ordersApi.listBakeryOrderCatalog.mockResolvedValue([{

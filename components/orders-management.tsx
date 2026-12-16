@@ -46,6 +46,7 @@ function OrderEditor({ order, state, currentUser, customersLoaded, customersApiL
   const [fulfilmentMethod, setFulfilmentMethod] = useState<'Delivery' | 'Pickup'>(order?.fulfilmentMethod || 'Delivery')
   const [destination, setDestination] = useState(order?.destination || '')
   const [paymentTerms, setPaymentTerms] = useState<OrderInput['paymentTerms']>(order?.paymentTerms || 'Same-day')
+  const [paymentTermsTouched, setPaymentTermsTouched] = useState(Boolean(order))
   const [dueDate, setDueDate] = useState(order?.dueDate || '')
   const [priority, setPriority] = useState<'Normal' | 'High'>(order?.priority || 'Normal')
   const [priorityReason, setPriorityReason] = useState(order?.priorityReason || '')
@@ -134,7 +135,15 @@ function OrderEditor({ order, state, currentUser, customersLoaded, customersApiL
             setLines((current) => current.map((line) => ({ ...line, variantId: '', price: '', reason: '' })))
           }} className={field}><option value="bakery_stock">Bakery SKU from available stock</option><option value="preorder">Bakery preorder (future production)</option></select></label>
           <label className="text-xs font-semibold">Active saved customer<select required disabled={!customersApiLoaded || busy} value={customerId} onChange={(event) => setCustomerId(event.target.value)} className={field}><option value="">Choose customer</option>{state.customers.filter((customer) => customer.status === 'Active' && !customer.archivedAt).map((customer) => <option key={customer.id} value={customer.id}>{customer.name}</option>)}</select></label>
-          <label className="text-xs font-semibold">Requested fulfilment date<input type="date" required min={today()} value={requestedDate} onChange={(event) => setRequestedDate(event.target.value)} className={field} /></label>
+          <label className="text-xs font-semibold">Requested fulfilment date<input type="date" required min={today()} value={requestedDate} onChange={(event) => {
+            const nextDate = event.target.value
+            setRequestedDate(nextDate)
+            if (!paymentTermsTouched) {
+              const nextTerms = nextDate === today() ? 'Same-day' : 'Credit'
+              setPaymentTerms(nextTerms)
+              setDueDate(nextTerms === 'Credit' ? nextDate : '')
+            }
+          }} className={field} /></label>
         </div>
         {productsError && <p role="alert" className="rounded-lg bg-rose-50 p-3 text-xs text-rose-800">{productsError}</p>}
         <section>
@@ -155,7 +164,12 @@ function OrderEditor({ order, state, currentUser, customersLoaded, customersApiL
         </section>
         <div className="grid gap-4 sm:grid-cols-2">
           <label className="text-xs font-semibold">Fulfilment method<select value={fulfilmentMethod} onChange={(event) => setFulfilmentMethod(event.target.value as 'Delivery' | 'Pickup')} className={field}><option value="Delivery">Delivery</option><option value="Pickup">Pickup</option></select></label>
-          <label className="text-xs font-semibold">Payment terms<select value={paymentTerms} onChange={(event) => setPaymentTerms(event.target.value as OrderInput['paymentTerms'])} className={field}><option>Same-day</option><option>Paid now</option><option>Credit</option></select></label>
+          <label className="text-xs font-semibold">Payment terms<select value={paymentTerms} onChange={(event) => {
+            const nextTerms = event.target.value as OrderInput['paymentTerms']
+            setPaymentTermsTouched(true)
+            setPaymentTerms(nextTerms)
+            setDueDate(nextTerms === 'Credit' ? dueDate || requestedDate : '')
+          }} className={field}><option>Same-day</option><option>Paid now</option><option>Credit</option></select></label>
           {paymentTerms === 'Credit' && <label className="text-xs font-semibold">Credit due date<input type="date" required min={today()} value={dueDate} onChange={(event) => setDueDate(event.target.value)} className={field} /></label>}
           <label className="text-xs font-semibold">{fulfilmentMethod === 'Delivery' ? 'Delivery address / instructions' : 'Pickup instructions'}<input value={destination} maxLength={500} onChange={(event) => setDestination(event.target.value)} className={field} /></label>
           <label className="text-xs font-semibold">Priority<select value={priority} onChange={(event) => setPriority(event.target.value as 'Normal' | 'High')} className={field}><option>Normal</option><option>High</option></select></label>
