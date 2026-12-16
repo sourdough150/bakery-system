@@ -330,6 +330,7 @@ export default function OrdersManagement({ state, currentUser, customersLoaded, 
   const [error, setError] = useState('')
   const [openActionMenuFor, setOpenActionMenuFor] = useState<string | null>(null)
   const actionMenuRef = useRef<HTMLDivElement>(null)
+  const mobileActionMenuRef = useRef<HTMLDivElement>(null)
   const canCreate = canCreateOrders(currentUser.roles)
   const canManage = currentUser.roles.some((role) => ['Sales Manager', 'General Manager', 'Super Admin'].includes(role))
   const canReviewWebsiteRequests = currentUser.roles.some((role) => ['Sales Manager', 'General Manager', 'Admin', 'Super Admin'].includes(role))
@@ -405,7 +406,11 @@ export default function OrdersManagement({ state, currentUser, customersLoaded, 
   useEffect(() => {
     if (!openActionMenuFor) return
     const closeOnOutsideClick = (event: PointerEvent) => {
-      if (event.target instanceof Node && !actionMenuRef.current?.contains(event.target)) {
+      if (
+        event.target instanceof Node &&
+        !actionMenuRef.current?.contains(event.target) &&
+        !mobileActionMenuRef.current?.contains(event.target)
+      ) {
         setOpenActionMenuFor(null)
       }
     }
@@ -724,7 +729,7 @@ export default function OrdersManagement({ state, currentUser, customersLoaded, 
         <div className="flex items-start justify-between gap-3"><div className="min-w-0"><p className="truncate text-sm font-bold text-slate-900">{order.reference}</p><p className="mt-0.5 truncate text-xs text-slate-500">{order.customer}</p></div><span className={`shrink-0 rounded-full px-2 py-1 text-[10px] font-semibold ${order.status === 'Completed' ? 'bg-emerald-50 text-emerald-700' : order.status === 'Cancelled' ? 'bg-rose-50 text-rose-700' : 'bg-slate-100 text-slate-700'}`}>{order.status}</span></div>
         <div className="mt-3 grid grid-cols-2 gap-3 text-xs"><div><span className="block text-[10px] text-slate-400">Requested</span><strong>{formatDate(order.requestedDate)}</strong></div><div><span className="block text-[10px] text-slate-400">Total / paid</span><strong>{money(order.total)}</strong><span className="block text-[10px] text-slate-400">Paid {money(order.paidAmount ?? 0)}</span></div></div>
         <p className="mt-3 line-clamp-2 text-xs text-slate-600">{order.items.map((item) => `${item.product} × ${item.quantity}`).join(', ')}</p>
-        <div className="mt-4 flex items-center justify-between gap-2 border-t pt-3"><span className={`text-xs font-semibold ${order.priority === 'High' ? 'text-amber-700' : 'text-slate-500'}`}>{order.priority} priority{order.reserved ? ' · Reserved' : ''}</span><div className="relative flex gap-2"><button type="button" aria-label={`Details for ${order.reference} on mobile`} onClick={() => { void openDetails(order) }} className="inline-flex min-h-11 items-center rounded-lg border px-3 text-xs font-semibold">Details</button>{canManage && <button type="button" aria-label={`Process ${order.reference} on mobile`} aria-expanded={openActionMenuFor === order.id} onClick={() => setOpenActionMenuFor((current) => current === order.id ? null : order.id)} className="grid size-11 place-items-center rounded-lg border"><Ellipsis className="size-4" /></button>}{canManage && openActionMenuFor === order.id && <div role="menu" aria-label={`Process ${order.reference}`} className="fixed inset-x-0 bottom-0 z-[70] rounded-t-2xl border-t bg-white p-3 pb-[max(12px,env(safe-area-inset-bottom))] shadow-2xl md:hidden">
+        <div className="mt-4 flex items-center justify-between gap-2 border-t pt-3"><span className={`text-xs font-semibold ${order.priority === 'High' ? 'text-amber-700' : 'text-slate-500'}`}>{order.priority} priority{order.reserved ? ' · Reserved' : ''}</span><div className="relative flex gap-2"><button type="button" aria-label={`Details for ${order.reference} on mobile`} onClick={() => { void openDetails(order) }} className="inline-flex min-h-11 items-center rounded-lg border px-3 text-xs font-semibold">Details</button>{canManage && <button type="button" aria-label={`Process ${order.reference} on mobile`} aria-expanded={openActionMenuFor === order.id} onClick={() => setOpenActionMenuFor((current) => current === order.id ? null : order.id)} className="grid size-11 place-items-center rounded-lg border"><Ellipsis className="size-4" /></button>}{canManage && openActionMenuFor === order.id && <div ref={mobileActionMenuRef} role="menu" aria-label={`Process ${order.reference}`} className="fixed inset-x-0 bottom-0 z-[70] rounded-t-2xl border-t bg-white p-3 pb-[max(12px,env(safe-area-inset-bottom))] shadow-2xl md:hidden">
           {order.status === 'Pending' && <><button type="button" disabled={busyId === order.id} onClick={() => { setOpenActionMenuFor(null); setEditor(order) }} className="min-h-11 w-full rounded-lg px-3 text-left text-sm font-medium">Edit order</button><button type="button" disabled={busyId === order.id} onClick={() => { setOpenActionMenuFor(null); beginConfirmation(order) }} className="min-h-11 w-full rounded-lg px-3 text-left text-sm font-medium text-emerald-800">{order.fulfillmentMode === 'preorder' ? 'Review and confirm date' : 'Confirm'}</button></>}
           {order.status === 'Confirmed' && <button type="button" disabled={busyId === order.id} onClick={() => { setOpenActionMenuFor(null); void updateStatus(order, 'In progress') }} className="min-h-11 w-full rounded-lg px-3 text-left text-sm font-medium">Start order</button>}
           {order.status === 'In progress' && <button type="button" disabled={busyId === order.id} onClick={() => { setOpenActionMenuFor(null); void updateStatus(order, 'Ready') }} className="min-h-11 w-full rounded-lg px-3 text-left text-sm font-medium">Mark ready</button>}

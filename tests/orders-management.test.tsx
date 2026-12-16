@@ -389,6 +389,21 @@ describe('orders-management', () => {
     await waitFor(() => expect(screen.queryByRole('menu', { name: 'Actions for ORD-PENDING-1' })).toBeNull())
   })
 
+  it('keeps the mobile order action sheet open while a menu button is tapped', async () => {
+    ordersApi.listOrders.mockResolvedValue(orderRecords)
+    renderOrders()
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Process ORD-PENDING-1 on mobile' }))
+
+    const menu = screen.getByRole('menu', { name: 'Process ORD-PENDING-1' })
+    const editButton = within(menu).getByRole('button', { name: 'Edit order' })
+    fireEvent.pointerDown(editButton)
+
+    expect(menu.isConnected).toBe(true)
+    fireEvent.click(editButton)
+    expect(await screen.findByRole('dialog', { name: 'Edit ORD-PENDING-1' })).toBeTruthy()
+  })
+
   it('lets users clear and type a whole-number quantity in the order form', async () => {
     ordersApi.listOrders.mockResolvedValue(orderRecords)
     renderOrders()
