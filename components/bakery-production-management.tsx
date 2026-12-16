@@ -686,8 +686,12 @@ export default function BakeryProductionManagement({ canManage, canManageInvento
   })
   const receiveLot = useMutation({
     mutationFn: receiveBakeryFinishedStockLot,
-    onSuccess: async ({ lot }) => {
-      setMessage(`${lot.reference} received into bakery finished stock.`)
+    onSuccess: async ({ lot, allocations }) => {
+      const readyOrders = allocations.filter((allocation) => allocation.status === 'Ready').length
+      const allocationMessage = allocations.length
+        ? ` Allocated to ${allocations.length} existing order${allocations.length === 1 ? '' : 's'}${readyOrders ? `; ${readyOrders} preorder${readyOrders === 1 ? '' : 's'} marked Ready` : ''}.`
+        : ''
+      setMessage(`${lot.reference} received into bakery finished stock.${allocationMessage}`)
       await refresh()
       setReceiptReference('')
       reserveReceiptReference.mutate()

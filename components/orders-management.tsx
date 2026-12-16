@@ -4,7 +4,7 @@ import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { Archive, ArchiveRestore, Check, ChevronLeft, ChevronRight, CircleX, ClipboardList, Download, Ellipsis, Eye, LoaderCircle, Plus, RefreshCw, Search, X } from 'lucide-react'
 import { createId, exportCsv, formatDate, money, type ErpState, type Order, type OrderStatus, type Sale, type SalePayment } from '@/lib/erp'
-import { archiveOrder, changeOrderStatus, confirmOrder, createOrder, decideStorefrontOrderRequest, fulfillOrder, getOrderDetails, listBakeryOrderCatalog, listBakeryPreorderDemand, listOrders, listStorefrontOrderRequestHistory, listStorefrontOrderRequests, recordOrderPayment, restoreOrder, retryStorefrontOrderRequestAcknowledgement, retryStorefrontOrderRequestDeclineEmail, updateOrder, type BakeryOrderCatalogItem, type OrderInput, type OrderPaymentRecord, type StorefrontOrderRequest, type StorefrontOrderRequestDecision, type UserAccount } from '@/lib/user-api'
+import { allocateBakeryOrderStock, archiveOrder, changeOrderStatus, confirmOrder, createOrder, decideStorefrontOrderRequest, fulfillOrder, getOrderDetails, listBakeryOrderCatalog, listBakeryPreorderDemand, listOrders, listStorefrontOrderRequestHistory, listStorefrontOrderRequests, recordOrderPayment, restoreOrder, retryStorefrontOrderRequestAcknowledgement, retryStorefrontOrderRequestDeclineEmail, updateOrder, type BakeryOrderCatalogItem, type OrderInput, type OrderPaymentRecord, type StorefrontOrderRequest, type StorefrontOrderRequestDecision, type UserAccount } from '@/lib/user-api'
 import { canCreateOrders } from '@/lib/authorization'
 
 type Props = {
@@ -328,6 +328,7 @@ export default function OrdersManagement({ state, currentUser, customersLoaded, 
   const [paymentError, setPaymentError] = useState('')
   const [busyId, setBusyId] = useState('')
   const [error, setError] = useState('')
+  const [allocationNotice, setAllocationNotice] = useState('')
   const [openActionMenuFor, setOpenActionMenuFor] = useState<string | null>(null)
   const actionMenuRef = useRef<HTMLDivElement>(null)
   const mobileActionMenuRef = useRef<HTMLDivElement>(null)
@@ -639,6 +640,27 @@ export default function OrdersManagement({ state, currentUser, customersLoaded, 
   if (loadError && activeTab === 'orders') return <section role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-6 text-sm text-rose-800"><h2 className="font-semibold">Orders could not be loaded</h2><p className="mt-2">{loadError}</p><button type="button" onClick={() => setAttempt((value) => value + 1)} className="mt-3 rounded border px-3 py-2 text-xs font-semibold">Retry</button></section>
 
   const updateStatus = (order: Order, status: OrderStatus, reason = '') => perform(order, () => changeOrderStatus(order.id, status, reason))
+  const allocateOrderStock = async (order: Order) => {
+    setBusyId(order.id)
+    setError('')
+    setAllocationNotice('')
+    try {
+      const result = await allocateBakeryOrderStock(order.id)
+      syncOrders(orders.map((item) => item.id === result.order.id ? result.order : item))
+      if (result.order.fulfillmentMode === 'preorder') await refreshPreorderDemand()
+      setAllocationNotice(result.allocation.fullyReserved
+        ? result.allocation.newlyAllocatedQuantity > 0
+          ? `All lines for ${order.reference} are now allocated to eligible stock.`
+          : `${order.reference} is already fully allocated to eligible stock.`
+        : result.allocation.newlyAllocatedQuantity > 0
+          ? `Some available stock was allocated to ${order.reference}; additional eligible stock is still needed.`
+          : `No eligible, unreserved stock was found for ${order.reference}. Check the SKU, fulfillment date, expiry date, and available quantity.`)
+    } catch (caught) {
+      setError(message(caught))
+    } finally {
+      setBusyId('')
+    }
+  }
   const beginConfirmation = (order: Order) => {
     if (order.fulfillmentMode === 'preorder') {
       setConfirmingPreorder(order)
@@ -688,6 +710,7 @@ export default function OrdersManagement({ state, currentUser, customersLoaded, 
     {tabControls}
     <header className="mb-5 space-y-3 sm:flex sm:flex-wrap sm:items-end sm:justify-between sm:gap-3 sm:space-y-0"><div><div className="text-xs text-slate-400">Workspace / Sales Department</div><h2 className="mt-1 text-2xl font-bold">Orders</h2><p className="mt-1 text-sm text-slate-500">Confirm orders to reserve stock; fulfillment creates one sale and dispatches stock.</p></div><div className="grid grid-cols-2 gap-2 sm:flex"><button type="button" onClick={() => setAttempt((value) => value + 1)} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border px-3 py-2 text-xs font-semibold sm:min-h-0"><RefreshCw className="size-4" /> Refresh</button>{canCreate && <button type="button" onClick={() => setEditor(null)} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg bg-primary px-3 py-2 text-xs font-semibold text-primary-foreground sm:min-h-0"><Plus className="size-4" /> Create order</button>}</div></header>
     {error && <p role="alert" className="mb-3 rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800">{error}</p>}
+    {allocationNotice && <p role="status" className="mb-3 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800">{allocationNotice}</p>}
     <section aria-label="Order summary from backend" className="mb-5">
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2"><h3 className="text-sm font-bold text-slate-800">Order summary</h3><span className="text-[11px] text-slate-400">Based on {orders.length} orders loaded from the server</span></div>
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
@@ -732,6 +755,7 @@ export default function OrdersManagement({ state, currentUser, customersLoaded, 
         <div className="mt-4 flex items-center justify-between gap-2 border-t pt-3"><span className={`text-xs font-semibold ${order.priority === 'High' ? 'text-amber-700' : 'text-slate-500'}`}>{order.priority} priority{order.reserved ? ' · Reserved' : ''}</span><div className="relative flex gap-2"><button type="button" aria-label={`Details for ${order.reference} on mobile`} onClick={() => { void openDetails(order) }} className="inline-flex min-h-11 items-center rounded-lg border px-3 text-xs font-semibold">Details</button>{canManage && <button type="button" aria-label={`Process ${order.reference} on mobile`} aria-expanded={openActionMenuFor === order.id} onClick={() => setOpenActionMenuFor((current) => current === order.id ? null : order.id)} className="grid size-11 place-items-center rounded-lg border"><Ellipsis className="size-4" /></button>}{canManage && openActionMenuFor === order.id && <div ref={mobileActionMenuRef} role="menu" aria-label={`Process ${order.reference}`} className="fixed inset-x-0 bottom-0 z-[70] rounded-t-2xl border-t bg-white p-3 pb-[max(12px,env(safe-area-inset-bottom))] shadow-2xl md:hidden">
           {order.status === 'Pending' && <><button type="button" disabled={busyId === order.id} onClick={() => { setOpenActionMenuFor(null); setEditor(order) }} className="min-h-11 w-full rounded-lg px-3 text-left text-sm font-medium">Edit order</button><button type="button" disabled={busyId === order.id} onClick={() => { setOpenActionMenuFor(null); beginConfirmation(order) }} className="min-h-11 w-full rounded-lg px-3 text-left text-sm font-medium text-emerald-800">{order.fulfillmentMode === 'preorder' ? 'Review and confirm date' : 'Confirm'}</button></>}
           {order.status === 'Confirmed' && <button type="button" disabled={busyId === order.id} onClick={() => { setOpenActionMenuFor(null); void updateStatus(order, 'In progress') }} className="min-h-11 w-full rounded-lg px-3 text-left text-sm font-medium">Start order</button>}
+          {['Confirmed', 'In progress'].includes(order.status) && <button type="button" disabled={busyId === order.id} onClick={() => { setOpenActionMenuFor(null); void allocateOrderStock(order) }} className="min-h-11 w-full rounded-lg px-3 text-left text-sm font-medium">Allocate available stock</button>}
           {order.status === 'In progress' && <button type="button" disabled={busyId === order.id} onClick={() => { setOpenActionMenuFor(null); void updateStatus(order, 'Ready') }} className="min-h-11 w-full rounded-lg px-3 text-left text-sm font-medium">Mark ready</button>}
           {['Pending', 'Confirmed', 'In progress', 'Ready'].includes(order.status) && <button type="button" disabled={busyId === order.id} onClick={() => { setOpenActionMenuFor(null); void updateStatus(order, 'Cancelled', order.status === 'Ready' ? window.prompt('Reason for cancelling a ready order?') || '' : '') }} className="min-h-11 w-full rounded-lg px-3 text-left text-sm font-medium text-rose-700">Cancel order</button>}
           {order.status !== 'Cancelled' && order.status !== 'Completed' && <button type="button" onClick={() => { setOpenActionMenuFor(null); beginPayment(order) }} className="min-h-11 w-full rounded-lg px-3 text-left text-sm font-medium">Record payment</button>}
@@ -760,6 +784,7 @@ export default function OrdersManagement({ state, currentUser, customersLoaded, 
                   <button type="button" role="menuitem" disabled={busyId === order.id} onClick={() => { setOpenActionMenuFor(null); beginConfirmation(order) }} className="w-full rounded-md px-3 py-2 text-left text-xs font-medium text-emerald-800 hover:bg-emerald-50 disabled:opacity-50">{order.fulfillmentMode === 'preorder' ? 'Review and confirm date' : 'Confirm'}</button>
                 </>}
                 {canManage && order.status === 'Confirmed' && <button type="button" role="menuitem" disabled={busyId === order.id} onClick={() => { setOpenActionMenuFor(null); void updateStatus(order, 'In progress') }} className="w-full rounded-md px-3 py-2 text-left text-xs font-medium hover:bg-slate-50 disabled:opacity-50">Start order</button>}
+                {canManage && ['Confirmed', 'In progress'].includes(order.status) && <button type="button" role="menuitem" disabled={busyId === order.id} onClick={() => { setOpenActionMenuFor(null); void allocateOrderStock(order) }} className="w-full rounded-md px-3 py-2 text-left text-xs font-medium hover:bg-slate-50 disabled:opacity-50">Allocate available stock</button>}
                 {canManage && order.status === 'In progress' && <button type="button" role="menuitem" disabled={busyId === order.id} onClick={() => { setOpenActionMenuFor(null); void updateStatus(order, 'Ready') }} className="w-full rounded-md px-3 py-2 text-left text-xs font-medium hover:bg-slate-50 disabled:opacity-50">Mark ready</button>}
                 {canManage && ['Pending', 'Confirmed', 'In progress', 'Ready'].includes(order.status) && <button type="button" role="menuitem" disabled={busyId === order.id} onClick={() => { setOpenActionMenuFor(null); void updateStatus(order, 'Cancelled', order.status === 'Ready' ? window.prompt('Reason for cancelling a ready order?') || '' : '') }} className="w-full rounded-md px-3 py-2 text-left text-xs font-medium text-rose-700 hover:bg-rose-50 disabled:opacity-50">Cancel order</button>}
                 {canManage && order.status !== 'Cancelled' && order.status !== 'Completed' && <button type="button" role="menuitem" onClick={() => { setOpenActionMenuFor(null); beginPayment(order) }} className="w-full rounded-md px-3 py-2 text-left text-xs font-medium hover:bg-slate-50">Record payment</button>}

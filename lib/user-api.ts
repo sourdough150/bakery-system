@@ -1159,7 +1159,19 @@ export async function receiveBakeryFinishedStockLot(input: {
   reason: string;
   idempotencyKey: string;
 }) {
-  return request<{ lot: FinishedStockLotRecord; movement: BakeryFinishedStockMovementRecord; replayed: boolean }>(
+  return request<{
+    lot: FinishedStockLotRecord;
+    movement: BakeryFinishedStockMovementRecord;
+    allocations: Array<{
+      orderId: string;
+      orderNumber: string;
+      fulfillmentMode: "bakery_stock" | "preorder";
+      status: string;
+      allocatedQuantity: number;
+      fullyReserved: boolean;
+    }>;
+    replayed: boolean;
+  }>(
     "/production/bakery/lots/receipts",
     { method: "POST", body: JSON.stringify(input) },
   );
@@ -2417,6 +2429,24 @@ export async function changeOrderStatus(
     },
   );
   return normalizeOrderApi(result.order);
+}
+
+export async function allocateBakeryOrderStock(id: string) {
+  const result = await request<{
+    order: OrderApiRecord;
+    allocation: {
+      orderId: string;
+      orderNumber: string;
+      fulfillmentMode: "bakery_stock" | "preorder";
+      status: string;
+      allocatedQuantity: number;
+      fullyReserved: boolean;
+      newlyAllocatedQuantity: number;
+    };
+  }>(`/orders/${encodeURIComponent(id)}/allocate-stock`, {
+    method: "POST",
+  });
+  return { ...result, order: normalizeOrderApi(result.order) };
 }
 
 export async function recordOrderPayment(

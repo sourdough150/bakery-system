@@ -17,10 +17,12 @@ const ordersApi = vi.hoisted(() => ({
   retryStorefrontOrderRequestDeclineEmail: vi.fn(),
   confirmOrder: vi.fn(),
   createOrder: vi.fn(),
+  allocateBakeryOrderStock: vi.fn(),
 }))
 
 vi.mock('@/lib/user-api', () => ({
   archiveOrder: vi.fn(),
+  allocateBakeryOrderStock: ordersApi.allocateBakeryOrderStock,
   changeOrderStatus: vi.fn(),
   confirmOrder: ordersApi.confirmOrder,
   createOrder: ordersApi.createOrder,
@@ -463,6 +465,35 @@ describe('orders-management', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: 'Actions for ORD-PENDING-1' }))
     expect(screen.getByRole('menuitem', { name: 'Confirm' })).toBeTruthy()
+  })
+
+  it('lets staff allocate available stock to an existing preorder and reports partial allocation', async () => {
+    const preorder = createOrderRecord('PREORDER-ALLOC-1', 'In progress', 50000, {
+      fulfillmentMode: 'preorder',
+      reserved: false,
+    })
+    ordersApi.listOrders.mockResolvedValue([preorder])
+    ordersApi.allocateBakeryOrderStock.mockResolvedValue({
+      order: preorder,
+      allocation: {
+        orderId: preorder.id,
+        orderNumber: preorder.reference,
+        fulfillmentMode: 'preorder',
+        status: 'In progress',
+        allocatedQuantity: 1,
+        fullyReserved: false,
+        newlyAllocatedQuantity: 1,
+      },
+    })
+    renderOrders()
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Actions for ORD-PREORDER-ALLOC-1' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Allocate available stock' }))
+
+    await waitFor(() => expect(ordersApi.allocateBakeryOrderStock).toHaveBeenCalledWith(preorder.id))
+    expect((await screen.findByRole('status')).textContent).toContain(
+      'Some available stock was allocated to ORD-PREORDER-ALLOC-1; additional eligible stock is still needed.',
+    )
   })
 
   it('requires staff to review and set a promised date before confirming a preorder', async () => {
