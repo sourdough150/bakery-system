@@ -9,11 +9,16 @@ export function CustomerDetailsRoute() {
   const customerId = params.customerId;
   const {
     state,
+    updateSale,
     selectedCustomer,
     customerCanRead,
     customersLoaded,
     customerLoadError,
     retryCustomers,
+    salesCanRead,
+    salesLoaded,
+    salesLoadError,
+    retrySales,
     navigateToSection,
   } = useWorkspace();
 
@@ -31,6 +36,31 @@ export function CustomerDetailsRoute() {
     return <p role="status" className="p-8 text-sm text-slate-500">Loading customer profile…</p>;
   }
   if (selectedCustomer?.id === customerId) {
+    if (salesCanRead && salesLoadError) {
+      return (
+        <section
+          role="alert"
+          className="rounded-lg border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800"
+        >
+          Customer sales and payment history could not be loaded:{" "}
+          {salesLoadError}
+          <button
+            type="button"
+            onClick={retrySales}
+            className="ml-3 font-semibold underline"
+          >
+            Retry
+          </button>
+        </section>
+      );
+    }
+    if (salesCanRead && !salesLoaded) {
+      return (
+        <p role="status" className="p-8 text-sm text-slate-500">
+          Loading customer sales and payment history…
+        </p>
+      );
+    }
     return (
       <>
         {customerLoadError && (
@@ -44,6 +74,8 @@ export function CustomerDetailsRoute() {
         <CustomerDetails
           customer={selectedCustomer}
           state={state}
+          salesDataAvailable={salesCanRead}
+          onSaleUpdated={updateSale}
           onBack={() => navigateToSection("Customer Management")}
         />
       </>

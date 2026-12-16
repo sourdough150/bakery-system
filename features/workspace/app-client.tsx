@@ -371,7 +371,11 @@ export default function AppClient({ children }: { children: React.ReactNode }) {
         const { sales, payments } = await listSales();
         if (!mounted) return;
         setState((current) => {
-          const next = { ...current, sales, payments };
+          const next = linkCustomerTransactions({
+            ...current,
+            sales,
+            payments,
+          });
           saveState(next);
           return next;
         });

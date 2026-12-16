@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { customerCreditBalance } from '@/features/customers/legacy-screens'
 import { cloneSeed, linkCustomerTransactions } from '@/lib/erp'
 
 describe('customer transaction linking', () => {
@@ -40,5 +41,32 @@ describe('customer transaction linking', () => {
     expect(linked.sales[0].customerId).toBeUndefined()
     expect(linked.sales[0].creditNeedsReview).toBe(true)
     expect(linked.orders[0].customerId).toBeUndefined()
+  })
+
+  it('includes a newly loaded credit sale in the matched customer balance', () => {
+    const state = cloneSeed()
+    const customer = {
+      id: 'C-NEW',
+      name: 'Kampala Fresh Mart',
+      type: 'Small dealer',
+      phone: '',
+      email: '',
+      status: 'Active' as const,
+      purchases: 1,
+    }
+    state.customers = [customer]
+    state.sales = [{
+      ...state.sales[0],
+      id: 'SALE-1',
+      customer: 'Kampala Fresh Mart',
+      customerId: 'C-OLD',
+      paymentTerms: 'Credit',
+      total: 24000,
+    }]
+
+    const linked = linkCustomerTransactions(state)
+
+    expect(linked.sales[0].customerId).toBe(customer.id)
+    expect(customerCreditBalance(customer, linked)).toBe(24000)
   })
 })

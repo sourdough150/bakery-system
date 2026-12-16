@@ -1,12 +1,13 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import * as Icons from "lucide-react";
 import { ChevronLeft, Download, Plus, Search, X } from "lucide-react";
-import { balanceForSale, exportCsv, formatDate, initials, money, paymentStateForSale, sum, ErpState } from "@/lib/erp";
-import { ApiError, archiveCustomer as archiveCustomerApi, changeCustomerStatus as changeCustomerStatusApi, createCustomer as createCustomerApi, restoreCustomer as restoreCustomerApi, updateCustomer as updateCustomerApi } from "@/lib/user-api";
+import { balanceForSale, createId, exportCsv, formatDate, initials, money, paymentStateForSale, sum, ErpState, Sale, SalePayment } from "@/lib/erp";
+import { ApiError, archiveCustomer as archiveCustomerApi, changeCustomerStatus as changeCustomerStatusApi, createCustomer as createCustomerApi, recordSalePayment, restoreCustomer as restoreCustomerApi, updateCustomer as updateCustomerApi } from "@/lib/user-api";
 import { iconMap } from "@/features/workspace/legacy-shell";
 import { Status } from "@/features/workspace/legacy-widgets";
+import { companyWorkDate } from "@/features/workspace/dates";
 
 export function customerSalesFor(
   customer: ErpState["customers"][number],
@@ -1208,14 +1209,31 @@ export function CustomerDetails({
   customer,
   state,
   onBack,
+  onSaleUpdated,
+  salesDataAvailable,
 }: {
   customer: ErpState["customers"][number];
   state: ErpState;
   onBack: () => void;
+  onSaleUpdated: (sale: Sale, payments: SalePayment[]) => void;
+  salesDataAvailable: boolean;
 }) {
   const [activeTab, setActiveTab] = useState<
     "overview" | "sales" | "orders" | "payments"
   >("overview");
+  const [showPaymentForm, setShowPaymentForm] = useState(false);
+  const [paymentSaving, setPaymentSaving] = useState(false);
+  const [paymentError, setPaymentError] = useState("");
+  const [paymentSuccess, setPaymentSuccess] = useState("");
+  const paymentKey = useRef(createId("PAY"));
+  const [paymentDraft, setPaymentDraft] = useState(() => ({
+    saleId: "",
+    amount: 0,
+    date: companyWorkDate(),
+    method: "Cash" as SalePayment["method"],
+    txnID: "",
+    note: "",
+  }));
   const sales = customerSalesFor(customer, state).sort((left, right) =>
     right.date.localeCompare(left.date),
   );
@@ -1228,6 +1246,83 @@ export function CustomerDetails({
     .sort((left, right) => right.date.localeCompare(left.date));
   const totalSales = sum(sales.map((sale) => sale.total));
   const outstanding = customerCreditBalance(customer, state);
+  const unpaidCreditSales = sales.filter(
+    (sale) =>
+      sale.paymentTerms === "Credit" && balanceForSale(sale, state.payments) > 0,
+  );
+  const selectedPaymentSale =
+    unpaidCreditSales.find((sale) => sale.id === paymentDraft.saleId) ??
+    unpaidCreditSales[0];
+  const openPaymentForm = () => {
+    const firstSale = unpaidCreditSales[0];
+    if (!firstSale) return;
+    setPaymentDraft({
+      saleId: firstSale.id,
+      amount: balanceForSale(firstSale, state.payments),
+      date: companyWorkDate(),
+      method: "Cash",
+      txnID: "",
+      note: "",
+    });
+    setPaymentError("");
+    setPaymentSuccess("");
+    setShowPaymentForm(true);
+  };
+  const submitCustomerPayment = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const sale = unpaidCreditSales.find(
+      (item) => item.id === paymentDraft.saleId,
+    );
+    if (!sale) {
+      setPaymentError("Select an unpaid credit sale.");
+      return;
+    }
+    const balance = balanceForSale(sale, state.payments);
+    if (
+      !Number.isFinite(paymentDraft.amount) ||
+      paymentDraft.amount <= 0 ||
+      paymentDraft.amount > balance
+    ) {
+      setPaymentError(`Enter an amount between 1 and ${money(balance)}.`);
+      return;
+    }
+    setPaymentSaving(true);
+    setPaymentError("");
+    setPaymentSuccess("");
+    try {
+      const result = await recordSalePayment(sale.id, {
+        amount: paymentDraft.amount,
+        date: paymentDraft.date,
+        method: paymentDraft.method,
+        txnID: paymentDraft.txnID.trim() || undefined,
+        note: paymentDraft.note.trim() || undefined,
+        idempotencyKey: paymentKey.current,
+      });
+      const paidAmount = sum(result.payments.map((payment) => payment.amount));
+      onSaleUpdated(
+        {
+          ...sale,
+          paidAmount,
+          status: paidAmount >= sale.total ? "Paid" : "Pending",
+          payments: result.payments,
+        },
+        result.payments,
+      );
+      paymentKey.current = createId("PAY");
+      setShowPaymentForm(false);
+      setPaymentSuccess("Payment recorded successfully.");
+    } catch (error) {
+      setPaymentError(
+        error instanceof ApiError
+          ? error.message
+          : error instanceof Error
+            ? error.message
+            : "The payment could not be recorded.",
+      );
+    } finally {
+      setPaymentSaving(false);
+    }
+  };
   const area =
     customer.type === "Big dealer"
       ? [customer.region, customer.district].filter(Boolean).join(" · ")
@@ -1284,8 +1379,12 @@ export function CustomerDetails({
         />
         <CustomerMetric
           label="Outstanding credit"
-          value={money(outstanding)}
-          detail="Current unpaid balance"
+          value={salesDataAvailable ? money(outstanding) : "—"}
+          detail={
+            salesDataAvailable
+              ? "Current unpaid balance"
+              : "Sales access required"
+          }
           icon="HandCoins"
           tone="amber"
         />
@@ -1520,12 +1619,194 @@ export function CustomerDetails({
 
         {activeTab === "payments" && (
           <section className="overflow-hidden rounded-xl border border-slate-200 bg-white">
-            <div className="border-b border-slate-100 px-5 py-4">
-              <h3 className="text-sm font-bold">Payment history</h3>
-              <p className="mt-1 text-xs text-slate-400">
-                Repayments recorded against this customer&apos;s credit sales
-              </p>
+            <div className="flex flex-col gap-3 border-b border-slate-100 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <h3 className="text-sm font-bold">Payment history</h3>
+                <p className="mt-1 text-xs text-slate-400">
+                  Repayments recorded against this customer&apos;s credit sales
+                  {outstanding > 0 && ` · ${money(outstanding)} outstanding`}
+                </p>
+              </div>
+              {unpaidCreditSales.length > 0 && (
+                <button
+                  type="button"
+                  onClick={openPaymentForm}
+                  className="inline-flex min-h-9 items-center justify-center rounded-lg bg-[#6d28d9] px-3 py-2 text-xs font-semibold text-white hover:bg-[#5b21b6]"
+                >
+                  Record payment
+                </button>
+              )}
             </div>
+            {paymentSuccess && (
+              <p role="status" className="border-b border-emerald-100 bg-emerald-50 px-5 py-3 text-xs text-emerald-800">
+                {paymentSuccess}
+              </p>
+            )}
+            {showPaymentForm && (
+              <form
+                onSubmit={(event) => void submitCustomerPayment(event)}
+                className="space-y-3 border-b border-slate-100 bg-slate-50 p-5"
+              >
+                <div>
+                  <h4 className="text-xs font-bold">Record payment</h4>
+                  {selectedPaymentSale && (
+                    <p className="mt-1 text-[11px] text-slate-500">
+                      {selectedPaymentSale.reference} · balance{" "}
+                      {money(
+                        balanceForSale(selectedPaymentSale, state.payments),
+                      )}
+                    </p>
+                  )}
+                </div>
+                {unpaidCreditSales.length > 1 && (
+                  <label className="block text-xs font-semibold">
+                    Credit sale
+                    <select
+                      required
+                      value={paymentDraft.saleId}
+                      onChange={(event) => {
+                        const sale = unpaidCreditSales.find(
+                          (item) => item.id === event.target.value,
+                        );
+                        setPaymentDraft({
+                          ...paymentDraft,
+                          saleId: event.target.value,
+                          amount: sale
+                            ? balanceForSale(sale, state.payments)
+                            : 0,
+                        });
+                      }}
+                      className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm"
+                    >
+                      {unpaidCreditSales.map((sale) => (
+                        <option key={sale.id} value={sale.id}>
+                          {sale.reference} · balance{" "}
+                          {money(balanceForSale(sale, state.payments))}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+                <label className="block text-xs font-semibold">
+                  Amount (UGX)
+                  <input
+                    required
+                    type="number"
+                    min="1"
+                    max={
+                      selectedPaymentSale
+                        ? balanceForSale(selectedPaymentSale, state.payments)
+                        : undefined
+                    }
+                    step="1"
+                    value={paymentDraft.amount}
+                    onChange={(event) =>
+                      setPaymentDraft({
+                        ...paymentDraft,
+                        amount: Number(event.target.value),
+                      })
+                    }
+                    className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm"
+                  />
+                </label>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <label className="block text-xs font-semibold">
+                    Date
+                    <input
+                      required
+                      type="date"
+                      value={paymentDraft.date}
+                      onChange={(event) =>
+                        setPaymentDraft({
+                          ...paymentDraft,
+                          date: event.target.value,
+                        })
+                      }
+                      className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm"
+                    />
+                  </label>
+                  <label className="block text-xs font-semibold">
+                    Method
+                    <select
+                      value={paymentDraft.method}
+                      onChange={(event) =>
+                        setPaymentDraft({
+                          ...paymentDraft,
+                          method: event.target.value as SalePayment["method"],
+                        })
+                      }
+                      className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm"
+                    >
+                      {(
+                        [
+                          "Cash",
+                          "Mobile Money",
+                          "Bank Transfer",
+                          "Check",
+                          "Card",
+                        ] as SalePayment["method"][]
+                      ).map((method) => (
+                        <option key={method}>{method}</option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+                <label className="block text-xs font-semibold">
+                  Transaction ID <span className="font-normal text-slate-400">Optional</span>
+                  <input
+                    value={paymentDraft.txnID}
+                    maxLength={160}
+                    onChange={(event) =>
+                      setPaymentDraft({
+                        ...paymentDraft,
+                        txnID: event.target.value,
+                      })
+                    }
+                    className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm"
+                  />
+                </label>
+                <label className="block text-xs font-semibold">
+                  Note <span className="font-normal text-slate-400">Optional</span>
+                  <textarea
+                    value={paymentDraft.note}
+                    maxLength={500}
+                    rows={2}
+                    onChange={(event) =>
+                      setPaymentDraft({
+                        ...paymentDraft,
+                        note: event.target.value,
+                      })
+                    }
+                    className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm"
+                  />
+                </label>
+                {paymentError && (
+                  <p role="alert" className="rounded bg-rose-50 p-2 text-xs text-rose-800">
+                    {paymentError}
+                  </p>
+                )}
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    disabled={paymentSaving}
+                    onClick={() => {
+                      setShowPaymentForm(false);
+                      setPaymentError("");
+                    }}
+                    className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs disabled:opacity-50"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={paymentSaving || unpaidCreditSales.length === 0}
+                    className="rounded-lg bg-[#6d28d9] px-3 py-2 text-xs font-semibold text-white disabled:opacity-50"
+                  >
+                    {paymentSaving ? "Saving…" : "Save payment"}
+                  </button>
+                </div>
+              </form>
+            )}
             {payments.length ? (
               <div className="divide-y divide-slate-100">
                 {payments.map((payment) => (
@@ -1543,6 +1824,11 @@ export function CustomerDetails({
                       <span className="ml-2 text-slate-400">
                         {formatDate(payment.date)} · {payment.method}
                       </span>
+                      {payment.txnID && (
+                        <span className="ml-2 text-slate-400">
+                          Transaction: {payment.txnID}
+                        </span>
+                      )}
                       {payment.note && (
                         <span className="ml-2 text-slate-400">
                           {payment.note}
