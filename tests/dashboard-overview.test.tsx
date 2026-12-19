@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import DashboardOverview from '@/components/dashboard-overview'
@@ -103,6 +103,7 @@ function renderDashboard(
 describe('live dashboard overview', () => {
   afterEach(() => {
     cleanup()
+    vi.restoreAllMocks()
     dashboardApi.getDashboardSummary.mockReset()
     dashboardApi.listBakeryProductFamilies.mockReset()
     dashboardApi.listFinishedStockLots.mockReset()
@@ -126,6 +127,60 @@ describe('live dashboard overview', () => {
     expect(screen.getByText('1 late orders')).toBeTruthy()
     expect(screen.getByText('1 low-stock materials')).toBeTruthy()
     expect(dashboardApi.getDashboardSummary).toHaveBeenCalled()
+  })
+
+  it('counts monetary KPI values from zero on their first render', async () => {
+    dashboardApi.getDashboardSummary.mockResolvedValue(summary)
+    const frames = new Map<number, FrameRequestCallback>()
+    let nextFrame = 0
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => {
+      const frame = ++nextFrame
+      frames.set(frame, callback)
+      return frame
+    })
+    vi.spyOn(window, 'cancelAnimationFrame').mockImplementation((frame) => {
+      frames.delete(frame)
+    })
+    renderDashboard()
+    await screen.findByText('Sales revenue')
+    await screen.findByText(/Collected/)
+
+    const cardText = (label: string) =>
+      screen.getByText(label).closest('article, button')?.textContent?.replace(/\s/g, '') ?? ''
+    expect(cardText('Sales revenue')).toContain('USh0')
+    expect(cardText('Outstanding receivables')).toContain('USh0')
+    expect(cardText('Approved expenses')).toContain('USh0')
+    expect(cardText('Stock value')).toContain('USh0')
+
+    act(() => {
+      const callbacks = [...frames.values()]
+      frames.clear()
+      callbacks.forEach((callback) => callback(0))
+    })
+    act(() => {
+      const callbacks = [...frames.values()]
+      frames.clear()
+      callbacks.forEach((callback) => callback(900))
+    })
+
+    expect(cardText('Sales revenue')).toContain('USh1,200,000')
+    expect(cardText('Outstanding receivables')).toContain('USh300,000')
+    expect(cardText('Approved expenses')).toContain('USh500,000')
+
+    dashboardApi.getDashboardSummary.mockResolvedValue({
+      ...summary,
+      sections: {
+        ...summary.sections,
+        sales: { ...summary.sections.sales, revenue: 2_400_000, outstanding: 600_000 },
+        expenses: { ...summary.sections.expenses, total: 1_000_000 },
+      },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh dashboard data' }))
+    await waitFor(() => {
+      expect(cardText('Sales revenue')).toContain('USh2,400,000')
+      expect(cardText('Outstanding receivables')).toContain('USh600,000')
+      expect(cardText('Approved expenses')).toContain('USh1,000,000')
+    })
   })
 
   it('navigates directly to finished stock from the inventory summary', async () => {

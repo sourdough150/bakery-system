@@ -83,6 +83,35 @@ function money(value: number) {
   }).format(value)
 }
 
+function AnimatedMoney({ value, reducedMotion }: { value: number; reducedMotion: boolean }) {
+  const [displayValue, setDisplayValue] = useState(0)
+  const hasAnimated = useRef(false)
+
+  useEffect(() => {
+    if (hasAnimated.current || reducedMotion) {
+      hasAnimated.current = true
+      setDisplayValue(value)
+      return
+    }
+
+    let startTime: number | null = null
+    let frame = 0
+    const duration = 900
+    const animate = (timestamp: number) => {
+      hasAnimated.current = true
+      startTime ??= timestamp
+      const progress = Math.min((timestamp - startTime) / duration, 1)
+      setDisplayValue(Math.round(value * progress))
+      if (progress < 1) frame = window.requestAnimationFrame(animate)
+    }
+
+    frame = window.requestAnimationFrame(animate)
+    return () => window.cancelAnimationFrame(frame)
+  }, [reducedMotion, value])
+
+  return <>{money(displayValue)}</>
+}
+
 function shortMoney(value: number) {
   if (value >= 1_000_000_000) return `${(value / 1_000_000_000).toFixed(1)}B`
   if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}M`
@@ -188,6 +217,8 @@ function SummaryCard({
   onClick,
   index,
   control,
+  animatedValue,
+  reducedMotion,
 }: {
   label: string
   value: string
@@ -197,10 +228,14 @@ function SummaryCard({
   onClick: () => void
   index: number
   control?: ReactNode
+  animatedValue?: number
+  reducedMotion: boolean
 }) {
   const details = (
     <>
-      <div className="mt-4 text-2xl font-bold tracking-tight text-slate-900">{value}</div>
+      <div className="mt-4 text-2xl font-bold tracking-tight text-slate-900">
+        {animatedValue === undefined ? value : <AnimatedMoney value={animatedValue} reducedMotion={reducedMotion} />}
+      </div>
       <div className="mt-1 text-xs font-semibold text-slate-600">{label}</div>
       <div className="mt-2 text-[11px] text-slate-400">{detail}</div>
     </>
@@ -332,6 +367,7 @@ export default function DashboardOverview({
   const metrics: Array<{
     label: string
     value: string
+    animatedValue?: number
     detail: string
     icon: typeof TrendingUp
     tone: string
@@ -347,6 +383,7 @@ export default function DashboardOverview({
           : salesPeriodQuery.isError
             ? '—'
             : '…',
+        animatedValue: salesPeriodSection ? salesPeriodSection.revenue ?? 0 : undefined,
         detail: salesPeriodSection
           ? `Collected ${money(salesPeriodSection.collected ?? 0)}`
           : salesPeriodQuery.isError
@@ -357,7 +394,7 @@ export default function DashboardOverview({
         target: 'Sales',
         control: <SalesPeriodSelector period={salesPeriod} onChange={setSalesPeriod} />,
       },
-      { label: 'Outstanding receivables', value: money(sections.sales.outstanding ?? 0), detail: `All periods · ${sections.sales.overdueReceivables ?? 0} overdue accounts`, icon: ArrowDownRight, tone: 'bg-amber-50 text-amber-700', target: 'Sales' },
+      { label: 'Outstanding receivables', value: money(sections.sales.outstanding ?? 0), animatedValue: sections.sales.outstanding ?? 0, detail: `All periods · ${sections.sales.overdueReceivables ?? 0} overdue accounts`, icon: ArrowDownRight, tone: 'bg-amber-50 text-amber-700', target: 'Sales' },
     )
   }
   if (sectionAvailable(sections?.orders)) {
@@ -370,7 +407,7 @@ export default function DashboardOverview({
     metrics.push({ label: 'Low-stock alerts', value: String(sections.inventory.activeLowStock ?? 0), detail: 'Active materials below reorder threshold', icon: Boxes, tone: 'bg-orange-50 text-orange-700', target: 'Raw Material Management' })
   }
   if (sectionAvailable(sections?.expenses)) {
-    metrics.push({ label: 'Approved expenses', value: money(sections.expenses.total ?? 0), detail: `${sections.expenses.pendingApproval ?? 0} awaiting approval`, icon: Activity, tone: 'bg-fuchsia-50 text-fuchsia-700', target: 'Expenses' })
+    metrics.push({ label: 'Approved expenses', value: money(sections.expenses.total ?? 0), animatedValue: sections.expenses.total ?? 0, detail: `${sections.expenses.pendingApproval ?? 0} awaiting approval`, icon: Activity, tone: 'bg-fuchsia-50 text-fuchsia-700', target: 'Expenses' })
   }
   if (sectionAvailable(sections?.people)) {
     metrics.push({ label: 'Attendance records', value: String(sections.people.recordedAttendance ?? 0), detail: `${sections.people.pendingLeave ?? 0} leave requests pending`, icon: Activity, tone: 'bg-sky-50 text-sky-700', target: 'Attendance Management' })
@@ -475,7 +512,7 @@ export default function DashboardOverview({
           {metrics.length > 0 ? (
             <section aria-label="Key performance indicators" className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
               {metrics.map((metric, index) => (
-                <SummaryCard key={metric.label} {...metric} index={index} onClick={() => onNavigate(metric.target)} />
+                <SummaryCard key={metric.label} {...metric} index={index} reducedMotion={reducedMotion} onClick={() => onNavigate(metric.target)} />
               ))}
             </section>
           ) : (
@@ -531,7 +568,7 @@ export default function DashboardOverview({
                   <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-7">
                     <article className="rounded-xl border border-violet-100 bg-gradient-to-br from-violet-50 to-white p-4 xl:col-span-2">
                       <div className="flex items-center gap-2 text-xs font-semibold text-violet-800"><span className="grid size-8 place-items-center rounded-lg bg-white text-violet-700"><CircleDollarSign className="size-4" aria-hidden="true" /></span>Stock value</div>
-                      <p className="mt-3 text-2xl font-bold tracking-tight text-slate-900">{money(finishedInventoryQuery.data.stockValue)}</p>
+                      <p className="mt-3 text-2xl font-bold tracking-tight text-slate-900"><AnimatedMoney value={finishedInventoryQuery.data.stockValue} reducedMotion={reducedMotion} /></p>
                       <p className="mt-1 text-[11px] text-slate-500">Active SKUs · on-hand × selling price</p>
                     </article>
                     <article className="rounded-xl border border-amber-200 bg-amber-50/60 p-4">
@@ -682,7 +719,7 @@ export default function DashboardOverview({
                 {sectionAvailable(sections.expenses) ? (
                   <>
                     <div className="mt-4 flex items-end justify-between gap-3">
-                      <div className="text-xl font-bold text-slate-900">{money(sections.expenses.total ?? 0)}</div>
+                      <div className="text-xl font-bold text-slate-900"><AnimatedMoney value={sections.expenses.total ?? 0} reducedMotion={reducedMotion} /></div>
                       <button type="button" onClick={() => onNavigate('Expenses')} className="text-xs font-semibold text-violet-700 hover:text-violet-900">Review {sections.expenses.pendingApproval ?? 0} pending <ArrowUpRight className="inline size-3.5" aria-hidden="true" /></button>
                     </div>
                     {sections.expenses.trend?.length ? (
