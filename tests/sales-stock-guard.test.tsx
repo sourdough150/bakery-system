@@ -1,8 +1,8 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import SalesManagement from '@/components/sales-management'
-import { cloneSeed, type Order, type Sale } from '@/lib/erp'
+import { cloneSeed, money, type Order, type Sale } from '@/lib/erp'
 import type { UserAccount } from '@/lib/user-api'
 
 const salesApi = vi.hoisted(() => ({
@@ -153,7 +153,10 @@ describe('sales stock guard', () => {
     salesApi.listSalesOwners.mockResolvedValue([])
   })
 
-  afterEach(() => cleanup())
+  afterEach(() => {
+    cleanup()
+    vi.restoreAllMocks()
+  })
 
   it('shows a no-stock warning and disables sale completion when no product is available', async () => {
     salesApi.listBakeryOrderCatalog.mockResolvedValue([product])
@@ -522,5 +525,49 @@ describe('sales stock guard', () => {
 
     expect(screen.getByRole('menuitem', { name: 'View receipt' })).toBeTruthy()
     expect(screen.queryByRole('menuitem', { name: 'View invoice' })).toBeNull()
+  })
+
+  it('animates monetary KPIs on the Sales and Credit Sales pages', () => {
+    const frames = new Map<number, FrameRequestCallback>()
+    let nextFrame = 0
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => {
+      const frame = ++nextFrame
+      frames.set(frame, callback)
+      return frame
+    })
+    vi.spyOn(window, 'cancelAnimationFrame').mockImplementation((frame) => {
+      frames.delete(frame)
+    })
+    const advanceFrame = (timestamp: number) => {
+      act(() => {
+        const callbacks = [...frames.values()]
+        frames.clear()
+        callbacks.forEach((callback) => callback(timestamp))
+      })
+    }
+
+    const sale = { ...creditSale(), date: currentKampalaDate() }
+    const state = { ...cloneSeed(), sales: [sale] }
+    renderSales('sales', state)
+
+    const salesToday = () =>
+      screen.getByText('Sales today').parentElement?.parentElement?.textContent?.replace(/\s/g, '') ?? ''
+    const outstandingBalance = () =>
+      screen.getByText('Outstanding balance').parentElement?.textContent?.replace(/\s/g, '') ?? ''
+    expect(salesToday()).toContain(money(0).replace(/\s/g, ''))
+    expect(outstandingBalance()).toContain(money(0).replace(/\s/g, ''))
+    advanceFrame(0)
+    advanceFrame(900)
+    expect(salesToday()).toContain(money(sale.total).replace(/\s/g, ''))
+    expect(outstandingBalance()).toContain(money(sale.total).replace(/\s/g, ''))
+
+    cleanup()
+    renderSales('credit', state)
+    const outstandingCredit = () =>
+      screen.getByText('Outstanding credit').parentElement?.textContent?.replace(/\s/g, '') ?? ''
+    expect(outstandingCredit()).toContain(money(0).replace(/\s/g, ''))
+    advanceFrame(0)
+    advanceFrame(900)
+    expect(outstandingCredit()).toContain(money(sale.total).replace(/\s/g, ''))
   })
 })

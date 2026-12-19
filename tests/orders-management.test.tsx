@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor, fireEvent, within } from '@testing-library/react'
+import { act, cleanup, render, screen, waitFor, fireEvent, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import OrdersManagement from '@/components/orders-management'
@@ -146,6 +146,7 @@ describe('orders-management', () => {
 
   afterEach(() => {
     cleanup()
+    vi.restoreAllMocks()
     localStorage.clear()
   })
 
@@ -185,11 +186,22 @@ describe('orders-management', () => {
   })
 
   it('summarizes KPI cards from the orders loaded through the server API', async () => {
+    const frames = new Map<number, FrameRequestCallback>()
+    let nextFrame = 0
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => {
+      const frame = ++nextFrame
+      frames.set(frame, callback)
+      return frame
+    })
+    vi.spyOn(window, 'cancelAnimationFrame').mockImplementation((frame) => {
+      frames.delete(frame)
+    })
     ordersApi.listOrders.mockResolvedValue(orderRecords)
     renderOrders()
 
     await waitFor(() => expect(screen.getByText('Order history')).toBeTruthy())
     const summary = screen.getByLabelText('Order summary from backend')
+    await waitFor(() => expect(within(summary).getByText(/Based on 5 orders loaded from the server/)).toBeTruthy())
     expect(within(summary).getByText('Total orders')).toBeTruthy()
     expect(within(summary).getByText('Pending confirmation')).toBeTruthy()
     expect(within(summary).getByText('In progress')).toBeTruthy()
@@ -198,6 +210,19 @@ describe('orders-management', () => {
     expect(within(summary).getByText('Open order balance')).toBeTruthy()
     const pendingCard = within(summary).getByText('Pending confirmation').closest('article')
     expect(pendingCard && within(pendingCard).getByText('1')).toBeTruthy()
+    expect(summary.textContent?.replace(/\s/g, '')).toContain(money(0).replace(/\s/g, ''))
+
+    act(() => {
+      const callbacks = [...frames.values()]
+      frames.clear()
+      callbacks.forEach((callback) => callback(0))
+    })
+    act(() => {
+      const callbacks = [...frames.values()]
+      frames.clear()
+      callbacks.forEach((callback) => callback(900))
+    })
+
     const summaryText = summary.textContent?.replace(/\s/g, '')
     expect(summaryText).toContain(money(100000).replace(/\s/g, ''))
     expect(summaryText).toContain(money(190000).replace(/\s/g, ''))

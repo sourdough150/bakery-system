@@ -3,6 +3,7 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { Archive, ArchiveRestore, Check, ChevronLeft, ChevronRight, CircleX, ClipboardList, Download, Ellipsis, Eye, LoaderCircle, Plus, RefreshCw, Search, X } from 'lucide-react'
+import AnimatedMoney from '@/components/animated-money'
 import { createId, exportCsv, formatDate, money, type ErpState, type Order, type OrderStatus, type Sale, type SalePayment } from '@/lib/erp'
 import { allocateBakeryOrderStock, archiveOrder, changeOrderStatus, confirmOrder, createOrder, decideStorefrontOrderRequest, fulfillOrder, getOrderDetails, listBakeryOrderCatalog, listBakeryPreorderDemand, listOrders, listStorefrontOrderRequestHistory, listStorefrontOrderRequests, recordOrderPayment, restoreOrder, retryStorefrontOrderRequestAcknowledgement, retryStorefrontOrderRequestDeclineEmail, updateOrder, type BakeryOrderCatalogItem, type OrderInput, type OrderPaymentRecord, type StorefrontOrderRequest, type StorefrontOrderRequestDecision, type UserAccount } from '@/lib/user-api'
 import { canCreateOrders } from '@/lib/authorization'
@@ -732,8 +733,8 @@ export default function OrdersManagement({ state, currentUser, customersLoaded, 
         <SummaryCard label="Pending confirmation" value={orderSummary.pending.toLocaleString()} detail="Awaiting stock reservation" />
         <SummaryCard label="In progress" value={orderSummary.inProgress.toLocaleString()} detail="Confirmed or being prepared" />
         <SummaryCard label="Ready for fulfilment" value={orderSummary.ready.toLocaleString()} detail="Reserved orders awaiting dispatch" />
-        <SummaryCard label="Completed order value" value={money(orderSummary.completedValue)} detail="Fulfilled server orders; excludes legacy imports" />
-        <SummaryCard label="Open order balance" value={money(orderSummary.openBalance)} detail="Unpaid balance on active orders" />
+        <SummaryCard label="Completed order value" value={money(orderSummary.completedValue)} animatedValue={orderSummary.completedValue} ready={!loading} detail="Fulfilled server orders; excludes legacy imports" />
+        <SummaryCard label="Open order balance" value={money(orderSummary.openBalance)} animatedValue={orderSummary.openBalance} ready={!loading} detail="Unpaid balance on active orders" />
       </div>
     </section>
     <section className="overflow-hidden rounded-xl border bg-white">
@@ -829,6 +830,6 @@ export default function OrdersManagement({ state, currentUser, customersLoaded, 
   </section>
 }
 
-function SummaryCard({ label, value, detail }: { label: string; value: string; detail: string }) {
-  return <article className="rounded-xl border bg-white p-4 shadow-sm"><p className="text-xs font-medium text-slate-500">{label}</p><strong className="mt-2 block text-xl font-bold tracking-tight text-slate-900">{value}</strong><p className="mt-1 text-[11px] text-slate-400">{detail}</p></article>
+function SummaryCard({ label, value, animatedValue, ready = true, detail }: { label: string; value: string; animatedValue?: number; ready?: boolean; detail: string }) {
+  return <article className="rounded-xl border bg-white p-4 shadow-sm"><p className="text-xs font-medium text-slate-500">{label}</p><strong className="mt-2 block text-xl font-bold tracking-tight text-slate-900">{animatedValue === undefined ? value : <AnimatedMoney value={animatedValue} ready={ready} />}</strong><p className="mt-1 text-[11px] text-slate-400">{detail}</p></article>
 }

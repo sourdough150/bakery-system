@@ -3,6 +3,7 @@
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ChevronDown, Download, Ellipsis, Eye, Plus, Printer, Search, X } from 'lucide-react'
+import AnimatedMoney from '@/components/animated-money'
 import { activeMobileMoneyPaymentOptions, createId, exportCsv, formatDate, MOBILE_MONEY_CONFIRMATION_NOTE, money, paidAmountForSale, paymentStateForSale, sum, type ErpState, type MobileMoneyPaymentSettings, type Sale, type SalePayment } from '@/lib/erp'
 import { ApiError, confirmOrder, createSale, getCreditCustomerStatement, getCreditReminderSettings, listBakeryOrderCatalog, listOrders, listSalesOwners, recordSalePayment, updateCreditReminderSettings, updateCreditSale, type UserAccount } from '@/lib/user-api'
 
@@ -1011,6 +1012,12 @@ export default function SalesManagementPage({
       return saleDate >= periodStartDate && saleDate <= todayDate
     })
     .map((sale) => sale.total))
+  const outstandingBalance = sum(state.sales.map((sale) =>
+    Math.max(0, sale.total - paidAmountForSale(sale.id, state.payments)),
+  ))
+  const creditOutstandingBalance = sum(outstandingSales.map((sale) =>
+    Math.max(0, sale.total - paidAmountForSale(sale.id, state.payments)),
+  ))
   const dueSoonWindow = Math.max(...(reminderSettings.data?.settings.daysBeforeDue ?? [7]))
   const dueSoonSales = outstandingSales.filter((sale) =>
     Boolean(sale.dueDate && sale.dueDate >= todayDate && sale.dueDate <= new Date(Date.parse(`${todayDate}T00:00:00.000Z`) + dueSoonWindow * 86400000).toISOString().slice(0, 10)),
@@ -1159,9 +1166,9 @@ export default function SalesManagementPage({
               </div>}
             </div>
           </div>
-          <div className="mt-1 font-bold">{money(periodSalesTotal)}</div>
+          <div className="mt-1 font-bold"><AnimatedMoney value={periodSalesTotal} /></div>
         </div>
-        <div className="rounded-xl border border-slate-200 bg-white p-4"><div className="text-xs text-slate-500">Outstanding balance</div><div className="mt-1 font-bold">{money(sum(state.sales.map((sale) => Math.max(0, sale.total - paidAmountForSale(sale.id, state.payments)))))}</div></div>
+        <div className="rounded-xl border border-slate-200 bg-white p-4"><div className="text-xs text-slate-500">Outstanding balance</div><div className="mt-1 font-bold"><AnimatedMoney value={outstandingBalance} /></div></div>
         <article className="rounded-xl border border-slate-200 bg-white p-4">
           <div className="flex items-center justify-between gap-2"><h3 className="text-xs font-semibold text-slate-600">Total pending orders</h3><span className="rounded-full bg-amber-50 px-2 py-0.5 text-[9px] font-semibold uppercase text-amber-700">Awaiting confirmation</span></div>
           {pendingOrdersQuery.isLoading ? <p role="status" className="mt-2 text-[10px] text-slate-400">Loading pending orders…</p>
@@ -1198,7 +1205,7 @@ export default function SalesManagementPage({
               </>}
         </article>
       </section> : <section className="mb-4 grid gap-3 sm:grid-cols-3">
-        <div className="rounded-xl border border-slate-200 bg-white p-4"><div className="text-xs text-slate-500">Outstanding credit</div><div className="mt-1 font-bold">{money(sum(outstandingSales.map((sale) => Math.max(0, sale.total - paidAmountForSale(sale.id, state.payments)))))}</div></div>
+        <div className="rounded-xl border border-slate-200 bg-white p-4"><div className="text-xs text-slate-500">Outstanding credit</div><div className="mt-1 font-bold"><AnimatedMoney value={creditOutstandingBalance} /></div></div>
         <div className="rounded-xl border border-slate-200 bg-white p-4"><div className="text-xs text-slate-500">Overdue credit sales</div><div className="mt-1 font-bold">{overdueSales.length}</div></div>
         <div className="rounded-xl border border-slate-200 bg-white p-4"><div className="text-xs text-slate-500">Settled credit sales</div><div className="mt-1 font-bold">{paidSales.length}</div></div>
       </section>}

@@ -32,6 +32,7 @@ import {
 } from 'recharts'
 import { canAccessSection } from '@/lib/authorization'
 import { summarizeFinishedProductInventory } from '@/lib/dashboard-inventory'
+import AnimatedMoney from '@/components/animated-money'
 import {
   getDashboardSummary,
   listBakeryProductFamilies,
@@ -81,35 +82,6 @@ function money(value: number) {
     currency: 'UGX',
     maximumFractionDigits: 0,
   }).format(value)
-}
-
-function AnimatedMoney({ value, reducedMotion }: { value: number; reducedMotion: boolean }) {
-  const [displayValue, setDisplayValue] = useState(0)
-  const hasAnimated = useRef(false)
-
-  useEffect(() => {
-    if (hasAnimated.current || reducedMotion) {
-      hasAnimated.current = true
-      setDisplayValue(value)
-      return
-    }
-
-    let startTime: number | null = null
-    let frame = 0
-    const duration = 900
-    const animate = (timestamp: number) => {
-      hasAnimated.current = true
-      startTime ??= timestamp
-      const progress = Math.min((timestamp - startTime) / duration, 1)
-      setDisplayValue(Math.round(value * progress))
-      if (progress < 1) frame = window.requestAnimationFrame(animate)
-    }
-
-    frame = window.requestAnimationFrame(animate)
-    return () => window.cancelAnimationFrame(frame)
-  }, [reducedMotion, value])
-
-  return <>{money(displayValue)}</>
 }
 
 function shortMoney(value: number) {
@@ -234,7 +206,7 @@ function SummaryCard({
   const details = (
     <>
       <div className="mt-4 text-2xl font-bold tracking-tight text-slate-900">
-        {animatedValue === undefined ? value : <AnimatedMoney value={animatedValue} reducedMotion={reducedMotion} />}
+        {animatedValue === undefined ? value : <AnimatedMoney value={animatedValue} />}
       </div>
       <div className="mt-1 text-xs font-semibold text-slate-600">{label}</div>
       <div className="mt-2 text-[11px] text-slate-400">{detail}</div>
@@ -568,7 +540,7 @@ export default function DashboardOverview({
                   <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-7">
                     <article className="rounded-xl border border-violet-100 bg-gradient-to-br from-violet-50 to-white p-4 xl:col-span-2">
                       <div className="flex items-center gap-2 text-xs font-semibold text-violet-800"><span className="grid size-8 place-items-center rounded-lg bg-white text-violet-700"><CircleDollarSign className="size-4" aria-hidden="true" /></span>Stock value</div>
-                      <p className="mt-3 text-2xl font-bold tracking-tight text-slate-900"><AnimatedMoney value={finishedInventoryQuery.data.stockValue} reducedMotion={reducedMotion} /></p>
+                      <p className="mt-3 text-2xl font-bold tracking-tight text-slate-900"><AnimatedMoney value={finishedInventoryQuery.data.stockValue} /></p>
                       <p className="mt-1 text-[11px] text-slate-500">Active SKUs · on-hand × selling price</p>
                     </article>
                     <article className="rounded-xl border border-amber-200 bg-amber-50/60 p-4">
@@ -719,7 +691,7 @@ export default function DashboardOverview({
                 {sectionAvailable(sections.expenses) ? (
                   <>
                     <div className="mt-4 flex items-end justify-between gap-3">
-                      <div className="text-xl font-bold text-slate-900"><AnimatedMoney value={sections.expenses.total ?? 0} reducedMotion={reducedMotion} /></div>
+                      <div className="text-xl font-bold text-slate-900"><AnimatedMoney value={sections.expenses.total ?? 0} /></div>
                       <button type="button" onClick={() => onNavigate('Expenses')} className="text-xs font-semibold text-violet-700 hover:text-violet-900">Review {sections.expenses.pendingApproval ?? 0} pending <ArrowUpRight className="inline size-3.5" aria-hidden="true" /></button>
                     </div>
                     {sections.expenses.trend?.length ? (
