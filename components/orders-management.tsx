@@ -178,9 +178,8 @@ function OrderEditor({ order, state, currentUser, customersLoaded, customersApiL
           <label className="text-xs font-semibold">Fulfilment method<select value={fulfilmentMethod} onChange={(event) => {
             const nextMethod = event.target.value as 'Delivery' | 'Pickup'
             setFulfilmentMethod(nextMethod)
-            if (nextMethod === 'Pickup') setDeliveryFee('0')
           }} className={field}><option value="Delivery">Delivery</option><option value="Pickup">Pickup</option></select></label>
-          {order && fulfilmentMethod === 'Delivery' && <label className="text-xs font-semibold">Delivery fee (UGX)<input required type="number" min="0" step="1" value={deliveryFee} disabled={busy} onChange={(event) => setDeliveryFee(event.target.value)} className={field} /><span className="mt-1 block font-normal text-slate-500">Set the actual fee for this address; the order total includes it.</span></label>}
+          {order && <label className="text-xs font-semibold">Delivery fee (UGX)<input required type="number" min="0" step="1" value={fulfilmentMethod === 'Delivery' ? deliveryFee : '0'} disabled={busy || fulfilmentMethod === 'Pickup'} onChange={(event) => setDeliveryFee(event.target.value)} className={field} /><span className="mt-1 block font-normal text-slate-500">{fulfilmentMethod === 'Delivery' ? 'Set the actual fee for this address; the order total includes it.' : 'Pickup orders do not have a delivery fee.'}</span></label>}
           <label className="text-xs font-semibold">Payment terms<select value={paymentTerms} onChange={(event) => {
             const nextTerms = event.target.value as OrderInput['paymentTerms']
             setPaymentTermsTouched(true)

@@ -442,6 +442,24 @@ describe('orders-management', () => {
     expect(within(dialog).getByText(/Estimated total:/).textContent).toContain(money(62000))
   })
 
+  it('keeps the delivery-fee field visible and zeroed for pickup orders', async () => {
+    const pickupOrder = createOrderRecord('PENDING-1', 'Pending', 50000, {
+      fulfilmentMethod: 'Pickup',
+      deliveryFee: 0,
+    })
+    ordersApi.listOrders.mockResolvedValue([pickupOrder])
+    renderOrders()
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Actions for ORD-PENDING-1' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Edit order' }))
+
+    const dialog = await screen.findByRole('dialog', { name: 'Edit ORD-PENDING-1' })
+    const deliveryFee = within(dialog).getByLabelText(/Delivery fee \(UGX\)/i) as HTMLInputElement
+    expect(deliveryFee.value).toBe('0')
+    expect(deliveryFee.disabled).toBe(true)
+    expect(within(dialog).getByText('Pickup orders do not have a delivery fee.')).toBeTruthy()
+  })
+
   it('keeps the mobile order action sheet open while a menu button is tapped', async () => {
     ordersApi.listOrders.mockResolvedValue(orderRecords)
     renderOrders()
