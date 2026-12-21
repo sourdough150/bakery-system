@@ -245,6 +245,7 @@ export type OrderApiRecord = {
     lineTotal: number;
   }>;
   total: number;
+  deliveryFee?: number;
   paidAmount: number;
   date: string;
   requestedDate: string;
@@ -295,6 +296,7 @@ export type OrderInput = {
   requestedDate: string;
   fulfillmentMode?: "bakery_stock" | "preorder";
   fulfilmentMethod: "Delivery" | "Pickup";
+  deliveryFee?: number;
   destination?: string;
   paymentTerms: "Paid now" | "Same-day" | "Credit";
   dueDate?: string;
@@ -323,6 +325,7 @@ export type StorefrontOrderRequest = {
   requestedTime: string;
   subtotal: number;
   deliveryFee: number;
+  minimumDeliveryFee?: number;
   total: number;
   status: "pending" | "clarification_requested" | "accepted" | "declined";
   history: Array<{ type: string; at: string; actorId?: string | null; note?: string; orderId?: string | null }>;
@@ -340,7 +343,7 @@ export type StorefrontOrderRequest = {
   updatedAt: string;
 };
 export type StorefrontOrderRequestDecision =
-  | { action: "accept"; requestedDate: string; fulfilmentMethod: "Delivery" | "Pickup"; destination: string; confirmedTotal: number; availabilityConfirmed: true }
+  | { action: "accept"; requestedDate: string; fulfilmentMethod: "Delivery" | "Pickup"; destination: string; deliveryFee: number; confirmedTotal: number; availabilityConfirmed: true }
   | { action: "decline" | "clarify"; note: string };
 export type BakeryOrderCatalogItem = {
   id: string;
@@ -2052,6 +2055,7 @@ function normalizeOrderApi(order: OrderApiRecord): Order {
       overrideReason: item.overrideReason || undefined,
     })),
     total: order.total,
+    deliveryFee: order.deliveryFee ?? 0,
     requestedDate: order.requestedDate,
     promisedDate: order.promisedDate || undefined,
     fulfillmentMode: order.fulfillmentMode || "bakery_stock",
@@ -2271,6 +2275,8 @@ export async function listStorefrontOrderRequests(page = 1, limit = 50) {
       typeof item.customer.phone !== "string" ||
       !Array.isArray(item.items) ||
       !Number.isSafeInteger(item.total) ||
+        (item.minimumDeliveryFee !== undefined &&
+          (!Number.isSafeInteger(item.minimumDeliveryFee) || item.minimumDeliveryFee < 0)) ||
       !["pending", "clarification_requested", "accepted", "declined"].includes(item.status)
     )
   ) {
@@ -2345,6 +2351,7 @@ export async function decideStorefrontOrderRequest(
       requestedDate: decision.requestedDate,
       fulfilmentMethod: decision.fulfilmentMethod,
       destination: decision.destination,
+      deliveryFee: decision.deliveryFee,
       confirmedTotal: decision.confirmedTotal,
       availabilityConfirmed: decision.availabilityConfirmed,
     } : { note: decision.note }),

@@ -45,6 +45,7 @@ function OrderEditor({ order, state, currentUser, customersLoaded, customersApiL
   const [requestedDate, setRequestedDate] = useState(order?.requestedDate || today())
   const [fulfillmentMode, setFulfillmentMode] = useState<NonNullable<OrderInput['fulfillmentMode']>>(order?.fulfillmentMode || 'bakery_stock')
   const [fulfilmentMethod, setFulfilmentMethod] = useState<'Delivery' | 'Pickup'>(order?.fulfilmentMethod || 'Delivery')
+  const [deliveryFee, setDeliveryFee] = useState(String(order?.deliveryFee ?? 0))
   const [destination, setDestination] = useState(order?.destination || '')
   const [paymentTerms, setPaymentTerms] = useState<OrderInput['paymentTerms']>(order?.paymentTerms || 'Same-day')
   const [paymentTermsTouched, setPaymentTermsTouched] = useState(Boolean(order))
@@ -57,7 +58,9 @@ function OrderEditor({ order, state, currentUser, customersLoaded, customersApiL
     : [{ key: createId('LINE'), variantId: '', quantity: '1', price: '', reason: '' }])
   const idempotencyKey = useRef(createId('ORDER'))
   const canOverride = currentUser.roles.some((role) => ['Sales Manager', 'General Manager', 'Super Admin'].includes(role))
-  const total = lines.reduce((sum, line) => sum + (Number(line.quantity) || 0) * Number(line.price || 0), 0)
+  const subtotal = lines.reduce((sum, line) => sum + (Number(line.quantity) || 0) * Number(line.price || 0), 0)
+  const deliveryFeeAmount = order && fulfilmentMethod === 'Delivery' ? Number(deliveryFee) || 0 : 0
+  const total = subtotal + deliveryFeeAmount
 
   useEffect(() => {
     let mounted = true
@@ -97,6 +100,13 @@ function OrderEditor({ order, state, currentUser, customersLoaded, customersApiL
           ...(price !== product.price ? { pricePerPack: price, overrideReason: line.reason.trim() } : {}),
         }
       })
+      const deliveryFeeToSubmit = order
+        ? fulfilmentMethod === 'Delivery' ? Number(deliveryFee) : 0
+        : undefined
+      if (deliveryFeeToSubmit !== undefined &&
+        (!Number.isSafeInteger(deliveryFeeToSubmit) || deliveryFeeToSubmit < 0)) {
+        throw new Error('Enter a non-negative whole-UGX delivery fee.')
+      }
       setBusy(true)
       await onSave({
         customerId,
@@ -104,6 +114,7 @@ function OrderEditor({ order, state, currentUser, customersLoaded, customersApiL
         requestedDate,
         fulfillmentMode,
         fulfilmentMethod,
+        ...(deliveryFeeToSubmit === undefined ? {} : { deliveryFee: deliveryFeeToSubmit }),
         destination,
         paymentTerms,
         dueDate: paymentTerms === 'Credit' ? dueDate : undefined,
@@ -164,7 +175,12 @@ function OrderEditor({ order, state, currentUser, customersLoaded, customersApiL
           <div className="mt-3 text-right text-sm font-bold">Estimated total: {money(total)} <span className="text-xs font-normal text-slate-400">(server verifies)</span></div>
         </section>
         <div className="grid gap-4 sm:grid-cols-2">
-          <label className="text-xs font-semibold">Fulfilment method<select value={fulfilmentMethod} onChange={(event) => setFulfilmentMethod(event.target.value as 'Delivery' | 'Pickup')} className={field}><option value="Delivery">Delivery</option><option value="Pickup">Pickup</option></select></label>
+          <label className="text-xs font-semibold">Fulfilment method<select value={fulfilmentMethod} onChange={(event) => {
+            const nextMethod = event.target.value as 'Delivery' | 'Pickup'
+            setFulfilmentMethod(nextMethod)
+            if (nextMethod === 'Pickup') setDeliveryFee('0')
+          }} className={field}><option value="Delivery">Delivery</option><option value="Pickup">Pickup</option></select></label>
+          {order && fulfilmentMethod === 'Delivery' && <label className="text-xs font-semibold">Delivery fee (UGX)<input required type="number" min="0" step="1" value={deliveryFee} disabled={busy} onChange={(event) => setDeliveryFee(event.target.value)} className={field} /><span className="mt-1 block font-normal text-slate-500">Set the actual fee for this address; the order total includes it.</span></label>}
           <label className="text-xs font-semibold">Payment terms<select value={paymentTerms} onChange={(event) => {
             const nextTerms = event.target.value as OrderInput['paymentTerms']
             setPaymentTermsTouched(true)
@@ -191,6 +207,10 @@ function WebsiteRequestCard({ request, canDecide, onRefresh, onDecisionComplete,
   onDecisionComplete: (request: StorefrontOrderRequest) => void
   onOpenOrder: (id: string) => void
 }) {
+  const minimumDeliveryFee = request.minimumDeliveryFee ?? request.deliveryFee
+  const initialDeliveryFee = request.fulfilmentMethod === 'Delivery'
+    ? Math.max(request.deliveryFee, minimumDeliveryFee)
+    : 0
   const [accepting, setAccepting] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -199,7 +219,8 @@ function WebsiteRequestCard({ request, canDecide, onRefresh, onDecisionComplete,
   const [requestedDate, setRequestedDate] = useState(request.requestedDate)
   const [fulfilmentMethod, setFulfilmentMethod] = useState(request.fulfilmentMethod)
   const [destination, setDestination] = useState(request.destination)
-  const [confirmedTotal, setConfirmedTotal] = useState(String(request.total))
+  const [deliveryFeeDraft, setDeliveryFeeDraft] = useState(String(initialDeliveryFee))
+  const [confirmedTotal, setConfirmedTotal] = useState(String(request.subtotal + initialDeliveryFee))
   const [note, setNote] = useState('')
   const actionable = request.status === 'pending' || request.status === 'clarification_requested'
   const staleSending = request.emailStatus === 'sending' && Boolean(request.emailAttemptStartedAt) &&
@@ -210,6 +231,21 @@ function WebsiteRequestCard({ request, canDecide, onRefresh, onDecisionComplete,
   const retryableDeclineEmail = request.declineEmailStatus === undefined || request.declineEmailStatus === 'pending' || request.declineEmailStatus === 'failed' || staleDeclineSending
   const ageMinutes = Math.max(0, Math.floor((Date.now() - new Date(request.createdAt).getTime()) / 60_000))
   const age = ageMinutes < 60 ? `${ageMinutes}m ago` : ageMinutes < 1440 ? `${Math.floor(ageMinutes / 60)}h ago` : `${Math.floor(ageMinutes / 1440)}d ago`
+  const changeFulfilmentMethod = (method: 'Delivery' | 'Pickup') => {
+    setFulfilmentMethod(method)
+    const fee = method === 'Delivery'
+      ? Math.max(minimumDeliveryFee, Number(deliveryFeeDraft) || 0)
+      : 0
+    setDeliveryFeeDraft(String(fee))
+    setConfirmedTotal(String(request.subtotal + fee))
+  }
+  const changeDeliveryFee = (value: string) => {
+    setDeliveryFeeDraft(value)
+    const fee = Number(value)
+    if (Number.isSafeInteger(fee) && fee >= 0) {
+      setConfirmedTotal(String(request.subtotal + fee))
+    }
+  }
   const submitDecision = async (decision: StorefrontOrderRequestDecision) => {
     setBusy(true)
     setError('')
@@ -269,7 +305,7 @@ function WebsiteRequestCard({ request, canDecide, onRefresh, onDecisionComplete,
       <section><h4 className="font-bold text-slate-700">Customer</h4><p className="mt-1 font-semibold text-slate-900">{request.customer.name}</p><a className="mt-1 block text-primary underline" href={`mailto:${request.customer.email}`}>{request.customer.email}</a><a className="mt-1 block text-primary underline" href={`tel:${request.customer.phone}`}>{request.customer.phone}</a></section>
       <section><h4 className="font-bold text-slate-700">Requested fulfilment</h4><p className="mt-1">{request.fulfilmentMethod} · {request.requestedDate} · {request.requestedTime}</p>{request.destination&&<p className="mt-1 text-slate-500">{request.destination}</p>}</section>
       <section className="sm:col-span-2"><h4 className="font-bold text-slate-700">Items</h4><ul className="mt-1 space-y-1 text-slate-600">{request.items.map((item) => <li key={item.variantId}>{item.productName} · {item.variantName} — {item.quantity} {item.saleUnit} × {money(item.unitPrice)} = {money(item.lineTotal)}</li>)}</ul></section>
-      <section className="flex flex-wrap gap-x-6 gap-y-1 sm:col-span-2"><span>Subtotal estimate: <b>{money(request.subtotal)}</b></span><span>Delivery fee: <b>{money(request.deliveryFee)}</b></span><span>Estimated total: <b>{money(request.total)}</b></span></section>
+      <section className="flex flex-wrap gap-x-6 gap-y-1 sm:col-span-2"><span>Subtotal estimate: <b>{money(request.subtotal)}</b></span><span>{request.fulfilmentMethod === 'Delivery' ? 'Starting delivery fee' : 'Delivery fee'}: <b>{request.fulfilmentMethod === 'Delivery' ? money(minimumDeliveryFee) : money(0)}</b></span><span>{request.fulfilmentMethod === 'Delivery' ? 'Estimated total from minimum fee' : 'Estimated total'}: <b>{money(request.subtotal + (request.fulfilmentMethod === 'Delivery' ? minimumDeliveryFee : 0))}</b></span>{request.fulfilmentMethod === 'Delivery' && <p className="basis-full text-slate-500">The final delivery fee may be higher depending on the address and must be confirmed with the customer before acceptance.</p>}</section>
     </div>
     {request.history.filter((event) => event.note).map((event, index) => <p key={`${event.type}-${index}`} className="mt-3 rounded bg-slate-50 p-2 text-xs text-slate-600"><b>{event.type.replaceAll('_', ' ')}:</b> {event.note}</p>)}
     {request.orderNumber && <p className="mt-3 text-xs font-semibold text-emerald-800">Converted to order {request.orderNumber}.</p>}
@@ -278,11 +314,11 @@ function WebsiteRequestCard({ request, canDecide, onRefresh, onDecisionComplete,
     {resultMessage&&<p role="status" className="mt-3 rounded bg-emerald-50 p-3 text-xs text-emerald-800">{resultMessage}{request.orderId&&request.orderNumber&&<button type="button" onClick={()=>onOpenOrder(request.orderId!)} className="ml-2 font-semibold underline">Open {request.orderNumber}</button>}</p>}
     {error&&<p role="alert" className="mt-3 rounded bg-rose-50 p-3 text-xs text-rose-800">{error}</p>}
     {canDecide&&actionable&&<div className="mt-4 border-t pt-4">
-      {!accepting?<button type="button" disabled={busy} onClick={()=>setAccepting(true)} className="min-h-11 rounded-lg bg-primary px-4 py-2 text-xs font-semibold text-primary-foreground sm:min-h-0">Review availability and accept</button>:<form onSubmit={(event)=>{event.preventDefault();if(!reviewedAvailability)return;void submitDecision({action:'accept',requestedDate,fulfilmentMethod,destination,confirmedTotal:Number(confirmedTotal),availabilityConfirmed:true})}} className="space-y-3 rounded-lg bg-emerald-50/60 p-3">
+      {!accepting?<button type="button" disabled={busy} onClick={()=>setAccepting(true)} className="min-h-11 rounded-lg bg-primary px-4 py-2 text-xs font-semibold text-primary-foreground sm:min-h-0">Review availability and accept</button>:<form onSubmit={(event)=>{event.preventDefault();if(!reviewedAvailability)return;void submitDecision({action:'accept',requestedDate,fulfilmentMethod,destination,deliveryFee:fulfilmentMethod==='Delivery'?Number(deliveryFeeDraft):0,confirmedTotal:Number(confirmedTotal),availabilityConfirmed:true})}} className="space-y-3 rounded-lg bg-emerald-50/60 p-3">
         <h4 className="text-sm font-bold text-slate-800">Confirm details before conversion</h4>
         <p className="text-xs text-slate-600">Acceptance creates a normal pending preorder; it does not reserve stock or collect payment.</p>
-        <div className="grid gap-3 sm:grid-cols-2"><label className="text-xs font-semibold">Promised fulfilment date<input required type="date" min={today()} value={requestedDate} onChange={(event)=>setRequestedDate(event.target.value)} className={field}/></label><label className="text-xs font-semibold">Final fulfilment<select value={fulfilmentMethod} onChange={(event)=>setFulfilmentMethod(event.target.value as 'Delivery'|'Pickup')} className={field}><option value="Delivery">Delivery</option><option value="Pickup">Pickup</option></select></label><label className="text-xs font-semibold sm:col-span-2">Final delivery / pickup details<input required={fulfilmentMethod==='Delivery'} maxLength={500} value={destination} onChange={(event)=>setDestination(event.target.value)} className={field}/></label><label className="text-xs font-semibold sm:col-span-2">Confirmed total (UGX)<input required type="number" min="1" step="1" value={confirmedTotal} onChange={(event)=>setConfirmedTotal(event.target.value)} className={field}/><span className="mt-1 block font-normal text-slate-500">Server recalculates current catalog prices and the configured delivery fee.</span></label></div>
-        <label className="flex items-start gap-2 text-xs"><input required type="checkbox" checked={reviewedAvailability} onChange={(event)=>setReviewedAvailability(event.target.checked)} className="mt-0.5"/>I confirmed product availability, final fulfilment details, and the promised date with the bakery team.</label>
+        <div className="grid gap-3 sm:grid-cols-2"><label className="text-xs font-semibold">Promised fulfilment date<input required type="date" min={today()} value={requestedDate} onChange={(event)=>setRequestedDate(event.target.value)} className={field}/></label><label className="text-xs font-semibold">Final fulfilment<select value={fulfilmentMethod} onChange={(event)=>changeFulfilmentMethod(event.target.value as 'Delivery'|'Pickup')} className={field}><option value="Delivery">Delivery</option><option value="Pickup">Pickup</option></select></label><label className="text-xs font-semibold sm:col-span-2">Final delivery / pickup details<input required={fulfilmentMethod==='Delivery'} maxLength={500} value={destination} onChange={(event)=>setDestination(event.target.value)} className={field}/></label>{fulfilmentMethod==='Delivery'&&<label className="text-xs font-semibold sm:col-span-2">Confirmed delivery fee (UGX)<input required type="number" min={minimumDeliveryFee} step="1" value={deliveryFeeDraft} onChange={(event)=>changeDeliveryFee(event.target.value)} className={field}/><span className="mt-1 block font-normal text-slate-500">Minimum {money(minimumDeliveryFee)}; set the actual address-based fee and confirm it with the customer.</span></label>}<label className="text-xs font-semibold sm:col-span-2">Confirmed total (UGX)<input required type="number" min="1" step="1" value={confirmedTotal} onChange={(event)=>setConfirmedTotal(event.target.value)} className={field}/><span className="mt-1 block font-normal text-slate-500">Server recalculates current catalog prices plus the confirmed delivery fee.</span></label></div>
+        <label className="flex items-start gap-2 text-xs"><input required type="checkbox" checked={reviewedAvailability} onChange={(event)=>setReviewedAvailability(event.target.checked)} className="mt-0.5"/>I confirmed product availability, final fulfilment details, the actual delivery fee (if applicable), and the promised date with the customer.</label>
         <div className="flex gap-2">        <button type="submit" disabled={busy||!reviewedAvailability} className="min-h-11 rounded-lg bg-emerald-700 px-4 py-2 text-xs font-semibold text-white disabled:opacity-50 sm:min-h-0">{busy?'Saving…':'Accept and create order'}</button><button type="button" disabled={busy} onClick={()=>setAccepting(false)} className="min-h-11 rounded-lg border px-4 py-2 text-xs font-semibold sm:min-h-0">Cancel</button></div>
       </form>}
       {actionable&&<form onSubmit={(event)=>{event.preventDefault();if(!note.trim())return;void submitDecision({action:'clarify',note:note.trim()})}} className="mt-3 space-y-2 border-t pt-3"><label className="block text-xs font-semibold">Reason for decline or clarification (sent to customer when declining)<textarea required maxLength={1000} value={note} onChange={(event)=>setNote(event.target.value)} rows={2} className={field} placeholder="State the customer-facing reason or what needs clarification."/></label><div className="flex flex-wrap gap-2"><button type="submit" disabled={busy||!note.trim()} onClick={(event)=>{if(!note.trim())event.preventDefault()}} className="min-h-11 rounded-lg border px-3 py-2 text-xs font-semibold sm:min-h-0">Request clarification</button><button type="button" disabled={busy||!note.trim()} onClick={()=>void submitDecision({action:'decline',note:note.trim()})} className="min-h-11 rounded-lg border border-rose-200 px-3 py-2 text-xs font-semibold text-rose-700 disabled:opacity-50 sm:min-h-0">Decline request</button></div></form>}

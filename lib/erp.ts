@@ -216,6 +216,7 @@ export type Order = {
   customerId?: string;
   items: OrderItem[];
   total: number;
+  deliveryFee?: number;
   requestedDate: string;
   promisedDate?: string;
   fulfillmentMode?: "bakery_stock" | "preorder";

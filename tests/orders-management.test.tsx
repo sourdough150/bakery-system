@@ -18,6 +18,7 @@ const ordersApi = vi.hoisted(() => ({
   confirmOrder: vi.fn(),
   createOrder: vi.fn(),
   allocateBakeryOrderStock: vi.fn(),
+  updateOrder: vi.fn(),
 }))
 
 vi.mock('@/lib/user-api', () => ({
@@ -39,7 +40,7 @@ vi.mock('@/lib/user-api', () => ({
   retryStorefrontOrderRequestDeclineEmail: ordersApi.retryStorefrontOrderRequestDeclineEmail,
   recordOrderPayment: vi.fn(),
   restoreOrder: vi.fn(),
-  updateOrder: vi.fn(),
+  updateOrder: ordersApi.updateOrder,
 }))
 
 const manager: UserAccount = {
@@ -168,6 +169,7 @@ describe('orders-management', () => {
     requestedTime: '9:00 – 11:00',
     subtotal: 50000,
     deliveryFee: 8000,
+    minimumDeliveryFee: 8000,
     total: 58000,
     status: 'pending',
     history: [{ type: 'submitted', at: new Date().toISOString() }],
@@ -236,8 +238,12 @@ describe('orders-management', () => {
     const requestsTab = await screen.findByRole('button', { name: 'Website requests (1)' })
     fireEvent.click(requestsTab)
     expect(await screen.findByText('WEB-2026-AB12')).toBeTruthy()
-    expect(screen.getByText(/Estimated total:/).textContent).toContain(money(58000))
+    expect(screen.getByText(/Estimated total from minimum fee:/).textContent).toContain(money(58000))
     fireEvent.click(screen.getByRole('button', { name: 'Review availability and accept' }))
+    const deliveryFee = screen.getByLabelText(/Confirmed delivery fee \(UGX\)/i) as HTMLInputElement
+    expect(deliveryFee.value).toBe('8000')
+    fireEvent.change(deliveryFee, { target: { value: '12000' } })
+    expect((screen.getByLabelText(/Confirmed total \(UGX\)/i) as HTMLInputElement).value).toBe('62000')
     const accept = screen.getByRole('button', { name: 'Accept and create order' }) as HTMLButtonElement
     expect(accept.disabled).toBe(true)
     fireEvent.click(screen.getByRole('checkbox', { name: /confirmed product availability/i }))
@@ -245,7 +251,7 @@ describe('orders-management', () => {
 
     await waitFor(() => expect(ordersApi.decideStorefrontOrderRequest).toHaveBeenCalledWith(
       'website-request-1',
-      expect.objectContaining({ action: 'accept', fulfilmentMethod: 'Delivery', confirmedTotal: 58000, availabilityConfirmed: true }),
+      expect.objectContaining({ action: 'accept', fulfilmentMethod: 'Delivery', deliveryFee: 12000, confirmedTotal: 62000, availabilityConfirmed: true }),
     ))
     expect(await screen.findByText(/Accepted and converted to ORD-WEB-000001/)).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Open ORD-WEB-000001' })).toBeTruthy()
@@ -414,6 +420,26 @@ describe('orders-management', () => {
 
     fireEvent.pointerDown(document.body)
     await waitFor(() => expect(screen.queryByRole('menu', { name: 'Actions for ORD-PENDING-1' })).toBeNull())
+  })
+
+  it('prefills and includes an edited delivery fee in the estimated order total', async () => {
+    const editableOrder = createOrderRecord('PENDING-1', 'Pending', 58000, {
+      deliveryFee: 8000,
+      items: [{ id: 'PENDING-1-line', product: 'Sourdough loaf', variantId: 'variant-1', quantity: 2, unitPrice: 25000, lineTotal: 50000, saleUnit: 'loaf', unitsPerSaleUnit: 1 }],
+    })
+    ordersApi.listOrders.mockResolvedValue([editableOrder])
+    renderOrders()
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Actions for ORD-PENDING-1' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Edit order' }))
+
+    const dialog = await screen.findByRole('dialog', { name: 'Edit ORD-PENDING-1' })
+    const deliveryFee = within(dialog).getByLabelText(/Delivery fee \(UGX\)/i) as HTMLInputElement
+    expect(deliveryFee.value).toBe('8000')
+    expect(within(dialog).getByText(/Estimated total:/).textContent).toContain(money(58000))
+
+    fireEvent.change(deliveryFee, { target: { value: '12000' } })
+    expect(within(dialog).getByText(/Estimated total:/).textContent).toContain(money(62000))
   })
 
   it('keeps the mobile order action sheet open while a menu button is tapped', async () => {
