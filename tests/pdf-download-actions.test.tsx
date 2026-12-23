@@ -5,12 +5,13 @@ import PdfDownloadActions from '@/components/pdf-download-actions'
 describe('PDF download actions', () => {
   afterEach(() => cleanup())
 
-  it('offers a direct file link and the native share sheet when supported', async () => {
+  it('avoids Blob navigation on touch devices and offers native file sharing', async () => {
     const preparedPdf = {
       file: new File(['receipt'], 'receipt.pdf', { type: 'application/pdf' }),
       filename: 'receipt.pdf',
       url: 'blob:receipt',
       canShare: true,
+      preferShare: true,
     }
     const onShare = vi.fn()
     const onDismiss = vi.fn()
@@ -22,10 +23,7 @@ describe('PDF download actions', () => {
       />,
     )
 
-    const downloadLink = screen.getByRole('link', { name: /Download PDF/ })
-    expect(downloadLink.getAttribute('href')).toBe('blob:receipt')
-    expect(downloadLink.getAttribute('download')).toBe('receipt.pdf')
-    expect(downloadLink.hasAttribute('target')).toBe(false)
+    expect(screen.queryByRole('link', { name: /Download PDF/ })).toBeNull()
 
     fireEvent.click(screen.getByRole('button', { name: /Share \/ Save PDF/ }))
     expect(onShare).toHaveBeenCalledOnce()
@@ -37,6 +35,7 @@ describe('PDF download actions', () => {
       filename: 'receipt.pdf',
       url: 'blob:receipt',
       canShare: false,
+      preferShare: false,
     }
 
     render(

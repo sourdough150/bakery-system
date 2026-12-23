@@ -3,6 +3,7 @@ export type PreparedPdf = {
   filename: string
   url: string
   canShare: boolean
+  preferShare: boolean
 }
 
 export function preparePdfDownload(blob: Blob, filename: string): PreparedPdf {
@@ -15,11 +16,16 @@ export function preparePdfDownload(blob: Blob, filename: string): PreparedPdf {
   } catch {
     canShare = false
   }
+  const preferShare = canShare
+    && typeof window !== 'undefined'
+    && typeof window.matchMedia === 'function'
+    && window.matchMedia('(pointer: coarse)').matches
   return {
     file,
     filename,
     url: URL.createObjectURL(file),
     canShare,
+    preferShare,
   }
 }
 

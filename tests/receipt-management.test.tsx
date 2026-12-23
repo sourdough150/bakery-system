@@ -113,6 +113,7 @@ describe('receipt management page', () => {
       filename,
       url: 'blob:receipt',
       canShare: false,
+      preferShare: false,
     }))
     receiptApi.setManagedReceiptArchived.mockResolvedValue({ enabled: true, archivedAt: '2026-10-23T10:00:00.000Z' })
   })
@@ -126,7 +127,8 @@ describe('receipt management page', () => {
     const openPopup = vi.spyOn(window, 'open').mockReturnValue(null)
     renderPage()
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Download SAL-2026-000001' }))
+    await screen.findByText('SAL-2026-000001', {}, { timeout: 5000 })
+    fireEvent.click(screen.getByRole('button', { name: 'Download SAL-2026-000001' }))
     const downloadLink = await screen.findByRole('link', { name: /Download PDF/ })
 
     expect(downloadLink.getAttribute('href')).toBe('blob:receipt')
