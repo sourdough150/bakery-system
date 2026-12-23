@@ -4,8 +4,10 @@ import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type Keybo
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ChevronDown, Download, Ellipsis, Eye, Plus, Printer, Search, X } from 'lucide-react'
 import AnimatedMoney from '@/components/animated-money'
+import PdfDownloadActions from '@/components/pdf-download-actions'
 import { activeMobileMoneyPaymentOptions, createId, exportCsv, formatDate, MOBILE_MONEY_CONFIRMATION_NOTE, money, paidAmountForSale, paymentStateForSale, sum, type ErpState, type MobileMoneyPaymentSettings, type Sale, type SalePayment } from '@/lib/erp'
 import { ApiError, confirmOrder, createSale, getCreditCustomerStatement, getCreditReminderSettings, listBakeryOrderCatalog, listOrders, listSalesOwners, recordSalePayment, updateCreditReminderSettings, updateCreditSale, type UserAccount } from '@/lib/user-api'
+import { preparePdfDownload, sharePdfFile, type PreparedPdf } from '@/lib/pdf-download'
 
 type Props = {
   mode: 'sales' | 'credit'
@@ -73,6 +75,7 @@ function SaleReceipt({
 }) {
   const [downloadError, setDownloadError] = useState('')
   const [downloading, setDownloading] = useState(false)
+  const [preparedPdf, setPreparedPdf] = useState<PreparedPdf | null>(null)
   const company = sale.companySnapshot ?? {
     name: companyName,
     logoUrl: companyLogoUrl,
@@ -104,6 +107,7 @@ function SaleReceipt({
   const downloadPdf = async () => {
     setDownloading(true)
     setDownloadError('')
+    setPreparedPdf(null)
     try {
       const { jsPDF } = await import('jspdf')
       const pdf = new jsPDF({ unit: 'mm', format: 'a4' })
@@ -256,11 +260,22 @@ function SaleReceipt({
       pdf.text('Signature:', 128, y)
       pdf.line(148, y + 1, 196, y + 1)
       y += 10
-      pdf.save(`${(sale.receiptNumber || sale.reference).replace(/[^A-Za-z0-9_-]/g, '-')}.pdf`)
+      const filename = `${(sale.receiptNumber || sale.reference).replace(/[^A-Za-z0-9_-]/g, '-')}.pdf`
+      setPreparedPdf(preparePdfDownload(pdf.output('blob'), filename))
     } catch (error) {
       setDownloadError(errorMessage(error))
     } finally {
       setDownloading(false)
+    }
+  }
+
+  const sharePreparedPdf = async () => {
+    if (!preparedPdf) return
+    try {
+      await sharePdfFile(preparedPdf.file)
+    } catch (error) {
+      if (error instanceof Error && error.name === 'AbortError') return
+      setDownloadError(errorMessage(error))
     }
   }
 
@@ -320,6 +335,11 @@ function SaleReceipt({
             <p className="mt-3 text-slate-600">{MOBILE_MONEY_CONFIRMATION_NOTE}</p>
           </section>}
           {downloadError && <p role="alert" className="mt-4 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">{downloadError}</p>}
+          {preparedPdf && <div className="mt-4"><PdfDownloadActions
+            preparedPdf={preparedPdf}
+            onShare={() => void sharePreparedPdf()}
+            onDismiss={() => setPreparedPdf(null)}
+          /></div>}
         </div>
         <footer className="flex flex-wrap justify-end gap-2 border-t border-slate-100 px-5 py-4">
           <button type="button" onClick={onClose} className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-600">Close</button>

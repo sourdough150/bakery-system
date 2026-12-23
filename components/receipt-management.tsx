@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Archive, ChevronDown, Download, Eye, Heart, LoaderCircle, Printer, ReceiptText, RotateCcw, Search, Star, X } from 'lucide-react'
 import { activeMobileMoneyPaymentOptions, formatDate, MOBILE_MONEY_CONFIRMATION_NOTE, money, type ManagedReceipt, type MobileMoneyPaymentSettings } from '@/lib/erp'
+import PdfDownloadActions from '@/components/pdf-download-actions'
 import {
   ApiError,
   listAllManagedReceipts,
@@ -14,6 +15,7 @@ import {
   type ReceiptFilters,
   type ReceiptKind,
 } from '@/lib/user-api'
+import { preparePdfDownload, sharePdfFile, type PreparedPdf } from '@/lib/pdf-download'
 
 function errorText(error: unknown) {
   return error instanceof Error ? error.message : 'The receipt action could not be completed.'
@@ -138,11 +140,10 @@ function loadReceiptLogo(url: string) {
   return logoCache.get(url)!
 }
 
-async function downloadReceipts(
+async function createReceiptPdf(
   receipts: ManagedReceipt[],
   mobileMoneyPayments: MobileMoneyPaymentSettings,
-  filename = 'receipts.pdf',
-) {
+): Promise<Blob> {
   const { jsPDF } = await import('jspdf')
   const paymentOptions = activeMobileMoneyPaymentOptions(mobileMoneyPayments)
   const hasPaymentInstructions = (receipt: ManagedReceipt) =>
@@ -274,7 +275,11 @@ async function downloadReceipts(
       if (receipt.payment?.txnID) pdf.text(`Reference: ${receipt.payment.txnID}`, 14, y + 6)
     }
   }
-  await pdf.save(filename, { returnPromise: true })
+  return pdf.output('blob')
+}
+
+function receiptFilename(receiptNumber: string) {
+  return `${receiptNumber.replace(/[^A-Za-z0-9_-]/g, '-')}.pdf`
 }
 
 export default function ReceiptManagementPage({
@@ -297,6 +302,7 @@ export default function ReceiptManagementPage({
   const [selected, setSelected] = useState<ManagedReceipt | null>(null)
   const [actionError, setActionError] = useState('')
   const [busy, setBusy] = useState('')
+  const [preparedPdf, setPreparedPdf] = useState<PreparedPdf | null>(null)
   const [exportMenuOpen, setExportMenuOpen] = useState(false)
   const exportMenuRef = useRef<HTMLDivElement>(null)
   const queryClient = useQueryClient()
@@ -363,6 +369,7 @@ export default function ReceiptManagementPage({
   async function exportReceipts(action: 'print' | 'download', applyFilters: boolean) {
     setActionError('')
     setBusy(`${action}-${applyFilters ? 'filtered' : 'all'}`)
+    if (action === 'download') setPreparedPdf(null)
     const popup = action === 'print' ? window.open('', '_blank') : null
     if (action === 'print' && !popup) {
       setBusy('')
@@ -377,7 +384,10 @@ export default function ReceiptManagementPage({
         return
       }
       if (action === 'print') await printReceipts(result.receipts, mobileMoneyPayments, popup)
-      else await downloadReceipts(result.receipts, mobileMoneyPayments)
+      else {
+        const blob = await createReceiptPdf(result.receipts, mobileMoneyPayments)
+        setPreparedPdf(preparePdfDownload(blob, 'receipts.pdf'))
+      }
       await recordReceiptBulkExport(kind, action, result.receipts.length, applyFilters ? filters : { archived: archivedOnly || undefined })
     } catch (error) {
       popup?.close()
@@ -391,8 +401,22 @@ export default function ReceiptManagementPage({
     setActionError('')
     try {
       if (action === 'print') await printReceipts([receipt], mobileMoneyPayments)
-      else await downloadReceipts([receipt], mobileMoneyPayments, `${receipt.receiptNumber.replace(/[^A-Za-z0-9_-]/g, '-')}.pdf`)
+      else {
+        setPreparedPdf(null)
+        const blob = await createReceiptPdf([receipt], mobileMoneyPayments)
+        setPreparedPdf(preparePdfDownload(blob, receiptFilename(receipt.receiptNumber)))
+      }
     } catch (error) {
+      setActionError(errorText(error))
+    }
+  }
+
+  async function sharePreparedReceipt() {
+    if (!preparedPdf) return
+    try {
+      await sharePdfFile(preparedPdf.file)
+    } catch (error) {
+      if (error instanceof Error && error.name === 'AbortError') return
       setActionError(errorText(error))
     }
   }
@@ -484,6 +508,11 @@ export default function ReceiptManagementPage({
 
       {actionError && <div role="alert" className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">{actionError}</div>}
       {busy && <p role="status" className="inline-flex items-center gap-2 text-sm text-slate-600"><LoaderCircle className="size-4 animate-spin" /> Preparing receipt export…</p>}
+      {preparedPdf && !selected && <PdfDownloadActions
+        preparedPdf={preparedPdf}
+        onShare={() => void sharePreparedReceipt()}
+        onDismiss={() => setPreparedPdf(null)}
+      />}
 
       <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
         {query.isLoading ? <p role="status" className="p-8 text-center text-sm text-slate-500">Loading receipts…</p> : query.isError ? (
@@ -552,6 +581,11 @@ export default function ReceiptManagementPage({
               <button type="button" onClick={() => void exportOne(selected, 'download')} className="inline-flex items-center gap-2 rounded-lg border border-slate-200 px-3 py-2 text-sm font-semibold"><Download className="size-4" />Download</button>
               <button type="button" onClick={() => void updateArchive(selected)} className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-3 py-2 text-sm font-semibold text-white">{selected.isArchived ? <RotateCcw className="size-4" /> : <Archive className="size-4" />}{selected.isArchived ? 'Restore' : 'Archive'}</button>
             </div>
+            {preparedPdf?.filename === receiptFilename(selected.receiptNumber) && <PdfDownloadActions
+              preparedPdf={preparedPdf}
+              onShare={() => void sharePreparedReceipt()}
+              onDismiss={() => setPreparedPdf(null)}
+            />}
           </div>
         </section>
       </div>}

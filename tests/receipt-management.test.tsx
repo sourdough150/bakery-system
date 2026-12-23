@@ -13,6 +13,35 @@ const receiptApi = vi.hoisted(() => ({
   setManagedReceiptFavorite: vi.fn(),
 }))
 
+const pdfApi = vi.hoisted(() => ({
+  output: vi.fn(),
+  save: vi.fn(),
+}))
+
+const pdfDownloadApi = vi.hoisted(() => ({
+  preparePdfDownload: vi.fn(),
+  sharePdfFile: vi.fn(),
+}))
+
+vi.mock('jspdf', () => ({
+  jsPDF: class {
+    setFont() {}
+    setFontSize() {}
+    text() {}
+    line() {}
+    addPage() {}
+    addImage() {}
+    splitTextToSize(value: string) { return [value] }
+    output(...args: unknown[]) { return pdfApi.output(...args) }
+    save(...args: unknown[]) { return pdfApi.save(...args) }
+  },
+}))
+
+vi.mock('@/lib/pdf-download', () => ({
+  preparePdfDownload: pdfDownloadApi.preparePdfDownload,
+  sharePdfFile: pdfDownloadApi.sharePdfFile,
+}))
+
 vi.mock('@/lib/user-api', () => ({
   ApiError: class ApiError extends Error {},
   listManagedReceipts: receiptApi.listManagedReceipts,
@@ -78,10 +107,34 @@ describe('receipt management page', () => {
       stats: { count: 1, totalAmount: 48000, totalPaid: 12000, outstanding: 36000 },
     })
     receiptApi.setManagedReceiptFavorite.mockResolvedValue({ enabled: true })
+    pdfApi.output.mockReturnValue(new Blob(['receipt'], { type: 'application/pdf' }))
+    pdfDownloadApi.preparePdfDownload.mockImplementation((_blob: Blob, filename: string) => ({
+      file: new File([_blob], filename, { type: 'application/pdf' }),
+      filename,
+      url: 'blob:receipt',
+      canShare: false,
+    }))
     receiptApi.setManagedReceiptArchived.mockResolvedValue({ enabled: true, archivedAt: '2026-10-23T10:00:00.000Z' })
   })
 
-  afterEach(() => cleanup())
+  afterEach(() => {
+    cleanup()
+    vi.restoreAllMocks()
+  })
+
+  it('prepares a tap-to-download PDF without opening a blank window', async () => {
+    const openPopup = vi.spyOn(window, 'open').mockReturnValue(null)
+    renderPage()
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Download SAL-2026-000001' }))
+    const downloadLink = await screen.findByRole('link', { name: /Download PDF/ })
+
+    expect(downloadLink.getAttribute('href')).toBe('blob:receipt')
+    expect(downloadLink.getAttribute('download')).toBe('SAL-2026-000001.pdf')
+    expect(pdfApi.output).toHaveBeenCalledWith('blob')
+    expect(pdfApi.save).not.toHaveBeenCalled()
+    expect(openPopup).not.toHaveBeenCalled()
+  })
 
   it('shows backend receipts and full-match totals, then applies favorite changes', async () => {
     renderPage()
